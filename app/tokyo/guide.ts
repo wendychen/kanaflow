@@ -11,6 +11,8 @@ export type StopSource = {
   id: string
   name: string
   japanese: string
+  /** Spoken instead of the kanji, which speech engines often misread for place names. */
+  reading: string
   /** [longitude, latitude], from OpenStreetMap. */
   at: readonly [number, number]
   task: string
@@ -28,7 +30,7 @@ export const TOURS: readonly TourSource[] = [
     summary: 'A first visit, from landing at Haneda to a night out in Shinjuku.',
     stops: [
       {
-        id: 'haneda', name: 'Haneda Airport', japanese: '羽田空港', at: [139.76865, 35.54389],
+        id: 'haneda', name: 'Haneda Airport', japanese: '羽田空港', reading: 'はねだくうこう', at: [139.76865, 35.54389],
         task: 'Arrive and get into the city',
         guide: 'Terminal 3 handles most international flights. Both the monorail and the Keikyu line run from here into Tokyo.',
         tip: 'Get a transit IC card before your first train, and keep some cash.',
@@ -40,7 +42,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'tokyo-station', name: 'Tokyo Station', japanese: '東京駅', at: [139.76672, 35.68223],
+        id: 'tokyo-station', name: 'Tokyo Station', japanese: '東京駅', reading: 'とうきょうえき', at: [139.76672, 35.68223],
         task: 'Change trains and find your exit',
         guide: 'The red-brick Marunouchi side faces the Imperial Palace. The Yaesu side is closer to the Shinkansen and highway buses.',
         tip: 'Find your exit name before leaving the platform. The two sides are a long walk apart.',
@@ -52,7 +54,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'asakusa', name: 'Sensō-ji, Asakusa', japanese: '浅草寺', at: [139.79553, 35.7134],
+        id: 'asakusa', name: 'Sensō-ji, Asakusa', japanese: '浅草寺', reading: 'せんそうじ', at: [139.79553, 35.7134],
         task: 'Visit a temple',
         guide: 'Walk through Kaminarimon gate and along the Nakamise shops to Tokyo’s oldest temple.',
         tip: 'At a Buddhist temple, put your hands together quietly. Do not clap.',
@@ -64,7 +66,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'ueno', name: 'Ueno Park', japanese: '上野公園', at: [139.77383, 35.71529],
+        id: 'ueno', name: 'Ueno Park', japanese: '上野公園', reading: 'うえのこうえん', at: [139.77383, 35.71529],
         task: 'Spend a day at the park and museums',
         guide: 'Several national museums, a zoo and a large lotus pond share one park, which is famous for cherry blossom.',
         tip: 'Many museums close on Mondays, so check the one you want first.',
@@ -76,7 +78,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'akihabara', name: 'Akihabara', japanese: '秋葉原', at: [139.77516, 35.69716],
+        id: 'akihabara', name: 'Akihabara', japanese: '秋葉原', reading: 'あきはばら', at: [139.77516, 35.69716],
         task: 'Shop for electronics and hobbies',
         guide: 'Electronics, games, anime and secondhand hobby shops fill the streets around the station.',
         tip: 'Bring your passport for tax-free shopping, and check the voltage before buying appliances.',
@@ -88,7 +90,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'tsukiji', name: 'Tsukiji Outer Market', japanese: '築地場外市場', at: [139.77047, 35.66539],
+        id: 'tsukiji', name: 'Tsukiji Outer Market', japanese: '築地場外市場', reading: 'つきじ じょうがいしじょう', at: [139.77047, 35.66539],
         task: 'Order food',
         guide: 'The wholesale market moved to Toyosu, but this outer market still has food stalls and kitchen shops.',
         tip: 'Go in the morning. Eat at the shop where you bought the food instead of while walking.',
@@ -100,7 +102,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'meiji', name: 'Meiji Jingu', japanese: '明治神宮', at: [139.69963, 35.67484],
+        id: 'meiji', name: 'Meiji Jingu', japanese: '明治神宮', reading: 'めいじじんぐう', at: [139.69963, 35.67484],
         task: 'Visit a shrine',
         guide: 'A wide gravel path leads through a planted forest to the shrine, a few minutes from Harajuku.',
         tip: 'At this shrine, bow twice, clap twice, make your wish and bow once more.',
@@ -112,7 +114,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'shibuya', name: 'Shibuya Crossing', japanese: '渋谷スクランブル交差点', at: [139.7005, 35.6595],
+        id: 'shibuya', name: 'Shibuya Crossing', japanese: '渋谷スクランブル交差点', reading: 'しぶや スクランブルこうさてん', at: [139.7005, 35.6595],
         task: 'Meet people and ask for directions',
         guide: 'One of the busiest pedestrian crossings anywhere, next to the Hachikō statue where people like to meet.',
         tip: 'Do not stop in the crossing for photos. The buildings around it have better views.',
@@ -124,7 +126,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'shinjuku', name: 'Shinjuku', japanese: '新宿', at: [139.6996, 35.69222],
+        id: 'shinjuku', name: 'Shinjuku', japanese: '新宿', reading: 'しんじゅく', at: [139.6996, 35.69222],
         task: 'Eat out and get back at night',
         guide: 'A huge transport hub with department stores, small restaurant alleys and free views from the government building.',
         tip: 'Trains stop around midnight, so check the last one. Never follow street touts into a bar.',
@@ -143,7 +145,7 @@ export const TOURS: readonly TourSource[] = [
     summary: 'Your first weeks as a resident, from finding a room to being ready for an earthquake.',
     stops: [
       {
-        id: 'takadanobaba', name: 'Takadanobaba', japanese: '高田馬場', at: [139.70447, 35.71348],
+        id: 'takadanobaba', name: 'Takadanobaba', japanese: '高田馬場', reading: 'たかだのばば', at: [139.70447, 35.71348],
         task: 'Find a room',
         guide: 'A student area with many language schools and rental agents, used here as an example of a room search.',
         tip: 'Ask for the total move-in cost: deposit, key money, agent fee, guarantor company and insurance.',
@@ -155,7 +157,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'ward-office', name: 'Shinjuku City Office', japanese: '新宿区役所', at: [139.70345, 35.69386],
+        id: 'ward-office', name: 'Shinjuku City Office', japanese: '新宿区役所', reading: 'しんじゅくくやくしょ', at: [139.70345, 35.69386],
         task: 'Register your address',
         guide: 'Register at the office of the ward you live in within 14 days of settling at your address. Health insurance and pension desks are in the same system.',
         tip: 'Bring your residence card and passport. Use your own ward’s office, as this one is only for Shinjuku residents.',
@@ -168,7 +170,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'post-office', name: 'Shinjuku Post Office', japanese: '新宿郵便局', at: [139.69683, 35.69026],
+        id: 'post-office', name: 'Shinjuku Post Office', japanese: '新宿郵便局', reading: 'しんじゅくゆうびんきょく', at: [139.69683, 35.69026],
         task: 'Send mail and handle money',
         guide: 'Post offices handle parcels and mail forwarding, and many also offer Japan Post Bank accounts.',
         tip: 'Put your name on your mailbox, or official letters may be sent back.',
@@ -180,7 +182,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'togoshi', name: 'Togoshi-Ginza', japanese: '戸越銀座商店街', at: [139.72018, 35.61391],
+        id: 'togoshi', name: 'Togoshi-Ginza', japanese: '戸越銀座商店街', reading: 'とごしぎんざ しょうてんがい', at: [139.72018, 35.61391],
         task: 'Shop and get on with neighbors',
         guide: 'A long neighborhood shopping street with greengrocers, butchers, drugstores and cheap snacks.',
         tip: 'Garbage days and sorting rules differ by ward and even by block. Read the sign where you put it out.',
@@ -192,7 +194,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'hospital', name: 'National Center for Global Health and Medicine', japanese: '国立国際医療センター', at: [139.7163, 35.70293],
+        id: 'hospital', name: 'National Center for Global Health and Medicine', japanese: '国立国際医療センター', reading: 'こくりつ こくさい いりょうセンター', at: [139.7163, 35.70293],
         task: 'See a doctor',
         guide: 'Start at a neighborhood clinic for everyday illness. Large hospitals like this one may charge extra without a referral.',
         tip: 'Call 119 for an ambulance. If you are unsure, call #7119 for advice.',
@@ -205,7 +207,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'immigration', name: 'Tokyo Regional Immigration Services Bureau', japanese: '東京出入国在留管理局', at: [139.75662, 35.62822],
+        id: 'immigration', name: 'Tokyo Regional Immigration Services Bureau', japanese: '東京出入国在留管理局', reading: 'とうきょう しゅつにゅうこく ざいりゅうかんりきょく', at: [139.75662, 35.62822],
         task: 'Keep your residence status valid',
         guide: 'Extensions and changes of residence status are filed here or online. Requirements depend on your status.',
         tip: 'Check the official page before you go. Document lists and language requirements change.',
@@ -218,7 +220,7 @@ export const TOURS: readonly TourSource[] = [
         ],
       },
       {
-        id: 'bosai', name: 'Ikebukuro Life Safety Learning Center', japanese: '池袋防災館', at: [139.70692, 35.72804],
+        id: 'bosai', name: 'Ikebukuro Life Safety Learning Center', japanese: '池袋防災館', reading: 'いけぶくろ ぼうさいかん', at: [139.70692, 35.72804],
         task: 'Be ready for an earthquake',
         guide: 'The fire department lets residents practice for earthquakes, smoke and fire here. Book ahead.',
         tip: 'Find the evacuation site near your home, keep water at home and learn the 171 message dial.',

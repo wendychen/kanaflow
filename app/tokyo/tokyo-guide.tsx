@@ -1,11 +1,13 @@
 'use client'
 
 import { useState } from 'react'
+import { Volume2 } from 'lucide-react'
 import { PhraseCard } from './phrase-card'
 import { StopPhotoFigure } from './stop-photo'
 import { TourMap } from './tour-map'
 import type { Tour } from './resolve'
-import { tokyoViewStore, useStored } from '@/lib/practice-storage'
+import { preferencesStore, tokyoViewStore, useStored } from '@/lib/practice-storage'
+import { speak } from '@/lib/speech'
 
 const LEVELS = [5, 4, 3, 2, 1] as const
 
@@ -19,7 +21,11 @@ export function TokyoGuide({ tours, emergency, checkedOn }: TokyoGuideProps) {
   const selected = Math.min(saved?.stop ?? 0, tour.stops.length - 1)
   const stop = tour.stops[selected]
 
-  const selectStop = (index: number) => tokyoViewStore.update(() => ({ tour: tour.id, stop: index }))
+  const selectStop = (index: number) => {
+    tokyoViewStore.update(() => ({ tour: tour.id, stop: index }))
+    // Choosing a stop is a tap, so browsers allow the sound. The Autoplay switch on word cards mutes it.
+    if (!preferencesStore.get().muted) speak(tour.stops[index].reading)
+  }
   // With a level chosen, the whole tour is searched, as one stop has too few phrases to filter.
   const groups = (level ? tour.stops : [stop])
     .map(({ id, name, phrases }) => ({ id, name, phrases: phrases.filter((phrase) => !level || phrase.level === level) }))
@@ -72,8 +78,16 @@ export function TokyoGuide({ tours, emergency, checkedOn }: TokyoGuideProps) {
             {saved && <StopPhotoFigure stop={stop} />}
             <div className="p-4">
               <p className="text-xs font-semibold text-brand">Stop {selected + 1} of {tour.stops.length}: {stop.task}</p>
-              <h2 className="mt-1 font-serif text-xl font-semibold">{stop.name}</h2>
-              <p lang="ja" className="text-sm text-muted">{stop.japanese}</p>
+              <div className="mt-1 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-serif text-xl font-semibold">{stop.name}</h2>
+                  <p lang="ja" className="text-sm text-muted">{stop.japanese}</p>
+                  <p lang="ja" className="text-sm text-muted">{stop.reading}</p>
+                </div>
+                <button type="button" data-stop-sound className="icon-button border border-line text-brand" onClick={() => speak(stop.reading)} aria-label={`Play ${stop.name}`}>
+                  <Volume2 className="size-5" aria-hidden="true" />
+                </button>
+              </div>
               <p className="mt-2 text-sm">{stop.guide}</p>
               <p className="mt-2 rounded-xl bg-[#f8ecc9] p-2.5 text-sm">
                 <strong>Local tip:</strong> {stop.tip}
