@@ -1,10 +1,18 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { allHiraganaCharacters } from '../../kana-data'
+import { vocabularyByKana } from '../../vocabulary'
 import WordPractice from './word-practice'
 
 type KanaWordPageProps = {
   params: Promise<{ character: string }>
+}
+
+// Every valid page is known at build time, so none needs a server render.
+export const dynamicParams = false
+
+export function generateStaticParams() {
+  return [...allHiraganaCharacters].map((character) => ({ character }))
 }
 
 function decodeCharacter(character: string) {
@@ -29,5 +37,5 @@ export default async function KanaWordPage({ params }: KanaWordPageProps) {
   const character = decodeCharacter(rawCharacter)
   if (!allHiraganaCharacters.has(character)) notFound()
 
-  return <WordPractice character={character} />
+  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} />
 }

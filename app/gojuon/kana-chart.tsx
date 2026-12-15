@@ -12,6 +12,7 @@ import {
   type KanaScript,
   type KanaTableRow,
 } from '../kana-data'
+import { IntentLink } from './intent-link'
 
 const columns: Record<KanaScript, string[]> = {
   hiragana: ['あ段', 'い段', 'う段', 'え段', 'お段'],
@@ -40,13 +41,13 @@ function KanaTable({ rows, script }: { rows: KanaTableRow[]; script: KanaScript 
                 return (
                   <td key={`${row.label}-${index}`} className="py-1.5 text-center sm:px-1">
                     {character ? isHiragana ? (
-                      <Link
+                      <IntentLink
                         href={`/kana/${encodeURIComponent(character)}`}
                         aria-label={`${character}を含む単語を練習`}
                         className="mx-auto grid aspect-square w-full max-w-14 place-items-center rounded-xl font-serif text-xl text-[#332d28] transition hover:bg-[#f8eddd] hover:text-[#be3a2e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] sm:text-2xl"
                       >
                         {character}
-                      </Link>
+                      </IntentLink>
                     ) : (
                       <span className="mx-auto grid aspect-square w-full max-w-14 place-items-center font-serif text-xl text-[#332d28] sm:text-2xl">{character}</span>
                     ) : (

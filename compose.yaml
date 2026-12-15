@@ -1,0 +1,9 @@
+name: kanaflow
+
+services:
+  web:
+    build: .
+    image: kanaflow
+    init: true
+    ports:
+      - '127.0.0.1:3000:3000'

@@ -4,7 +4,8 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, Check, Sparkles, Volume2, X } from 'lucide-react'
-import { normalizeRomaji, vocabularyByKana } from '../../kana-data'
+import type { VocabularyWord } from '../../vocabulary'
+import { normalizeRomaji } from '@/lib/romaji'
 import { createWordStore, recordPracticeDay, useSaveFailed, useStored } from '@/lib/practice-storage'
 
 function speakWord(word: string) {
@@ -18,8 +19,7 @@ function speakWord(word: string) {
   return true
 }
 
-export default function WordPractice({ character }: { character: string }) {
-  const words = vocabularyByKana[character] ?? []
+export default function WordPractice({ character, words }: { character: string; words: VocabularyWord[] }) {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [incorrect, setIncorrect] = useState<Record<number, boolean>>({})
   const wordStore = useMemo(() => createWordStore(character), [character])
