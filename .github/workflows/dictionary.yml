@@ -1,0 +1,41 @@
+name: Dictionary
+
+# JMdict's license requires regular checks against new releases.
+on:
+  schedule:
+    - cron: '17 3 1 * *' # the 1st of each month, 03:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/dictionary.yml
+      - scripts/check-jmdict.py
+
+permissions:
+  contents: read
+
+jobs:
+  jmdict:
+    name: jmdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the newest JMdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/jmdict"
+          gh release download --repo scriptin/jmdict-simplified \
+            --pattern 'jmdict-eng-[0-9]*.json.tgz' --output "$RUNNER_TEMP/jmdict/archive.tgz"
+          tar -xzf "$RUNNER_TEMP/jmdict/archive.tgz" -O > "$RUNNER_TEMP/jmdict/jmdict.json"
+      - name: Check the word lists
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/check-jmdict.py "$RUNNER_TEMP/jmdict/jmdict.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          latest=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["dictDate"])' "$RUNNER_TEMP/jmdict/jmdict.json")
+          if ! grep -qF "const JMDICT_VERSION = '$latest'" app/credits/page.tsx; then
+            echo "::warning file=app/credits/page.tsx::A newer JMdict ($latest) passed the check. Set JMDICT_VERSION to $latest."
+          fi

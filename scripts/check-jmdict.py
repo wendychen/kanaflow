@@ -1,6 +1,6 @@
 """Check the word lists against the newest JMdict. The JMdict license requires regular updates.
 
-Run monthly:
+The Dictionary workflow runs this monthly. To run it by hand:
 
 1. Download and extract jmdict-eng-<version>.json.tgz from
    https://github.com/scriptin/jmdict-simplified/releases/latest
