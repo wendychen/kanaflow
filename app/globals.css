@@ -25,7 +25,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
+  --color-muted: #675c52;
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
@@ -36,6 +36,17 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-paper: #f7f1e5;
+  --color-sand: #efe4d2;
+  --color-track: #e7dac8;
+  --color-line: #e0d0b9;
+  --color-field-line: #8f8173;
+  --color-ink: #2f2b27;
+  --color-brand: #be3a2e;
+  --color-brand-dark: #8d2923;
+  --color-gold: #c9aa62;
+  --color-correct: #446b3f;
+  --color-missed: #a53a2c;
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -49,7 +60,7 @@
   color-scheme: light;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
+  --card: #fffaf0;
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
@@ -116,49 +127,12 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) {
-    color-scheme: dark;
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
-  }
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-paper text-ink;
     @apply font-sans;
   }
 
@@ -168,37 +142,167 @@
 }
 
 @layer components {
-  /*
-   * Sized from the screen height, so a 4:5 photo and its answer field fit without scrolling.
-   * The rem offsets are the space used by everything on the page except the photo.
-   */
-  .word-card-width {
-    width: min(100%, 22rem, max(15rem, (100svh - 31rem) * 0.8));
-
-    @media (width >= 40rem) {
-      width: min(100%, 22rem, max(15rem, (100svh - 28.5rem) * 0.8));
-    }
+  /* ---------- Shell: sidebar from 1024px, top bar and bottom tabs below ---------- */
+  .app-sidebar {
+    @apply fixed inset-y-0 left-0 z-20 hidden w-56 flex-col border-r border-line bg-[#f2e9da] p-4 lg:flex;
+  }
+  .app-topbar {
+    @apply flex h-14 items-center justify-between border-b border-line px-4 lg:hidden;
+  }
+  .app-main {
+    @apply min-w-0 pb-[calc(4rem+env(safe-area-inset-bottom))] outline-none lg:ml-56 lg:pb-0;
+  }
+  .app-tabs {
+    @apply fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] lg:hidden;
+  }
+  .side-link {
+    @apply flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted hover:bg-sand;
+  }
+  .side-link[aria-current] {
+    @apply bg-card text-brand;
+  }
+  .tab-link {
+    @apply flex h-16 flex-col items-center justify-center gap-1 text-xs font-semibold text-muted;
+  }
+  .tab-link[aria-current] {
+    @apply text-brand;
   }
 
-  /* Column counts must match the grid classes in app/page.tsx. */
-  .writing-grid {
+  /* ---------- Shared controls ---------- */
+  .page {
+    @apply mx-auto w-full max-w-6xl px-4 pb-3 pt-3 lg:px-8 lg:py-8;
+  }
+  .page-title {
+    @apply font-serif text-2xl font-semibold leading-tight text-ink lg:text-3xl;
+  }
+  .panel {
+    @apply rounded-2xl border border-line bg-card;
+  }
+  .field {
+    @apply min-h-11 rounded-xl border border-field-line bg-card px-3 text-ink;
+  }
+  .primary-button {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-card hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-track disabled:text-muted;
+  }
+  .secondary-button {
+    @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-field-line bg-card px-4 text-sm font-semibold text-ink hover:bg-sand disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .icon-button {
+    @apply grid size-11 shrink-0 place-items-center rounded-full text-muted hover:bg-sand disabled:opacity-40;
+  }
+  :where(a, button, select, input):focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand;
+  }
+
+  /* ---------- Practice ---------- */
+  html[data-saved] .awaiting-saved {
+    visibility: hidden;
+  }
+  .writing-pad {
     container-type: inline-size;
-    --columns: 2;
-
-    @media (width >= 40rem) {
-      --columns: 4;
-    }
-    @media (width >= 48rem) {
-      --columns: 5;
-    }
+    @apply relative aspect-square w-full overflow-hidden rounded-xl border bg-[#fcf7ed];
+    background-image: linear-gradient(#eadfce, #eadfce), linear-gradient(#eadfce, #eadfce);
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 100% 1px, 1px 100%;
+  }
+  .guide-kana {
+    @apply pointer-events-none absolute inset-0 grid place-items-center font-serif leading-none text-brand/15;
+    font-size: 68cqw;
   }
 
   /*
-   * Offscreen cells skip layout and paint. Their content height is the square pad
-   * (column width - 18px of padding and border) plus 80px of label and buttons.
+   * Phones: two columns and three rows, tools beside each pad. The pad shrinks with screen height
+   * so five boxes and Done fit without scrolling. 21.5rem is everything that is not a pad.
    */
-  .writing-cell {
-    content-visibility: auto;
-    contain-intrinsic-height: auto calc((100cqw - 8px * (var(--columns) - 1)) / var(--columns) + 62px);
+  .writing-boxes {
+    --pad: max(5.5rem, min((100vw - 2rem - 0.5rem) / 2 - 2.75rem, (100svh - 21.5rem) / 3));
+    @apply grid justify-evenly gap-x-2 gap-y-2;
+    grid-template-columns: repeat(2, auto);
+  }
+  .writing-box {
+    @apply relative flex items-center;
+  }
+  /* On phones the label sits in the pad's corner, so the tool column is never taller than the pad. */
+  .writing-box-label {
+    @apply pointer-events-none absolute left-1.5 top-1 z-[1] flex items-baseline gap-1 leading-none;
+  }
+  .writing-box > .writing-pad {
+    width: var(--pad);
+    flex: none;
+  }
+  .writing-box-tools {
+    @apply order-last flex w-11 shrink-0 flex-col items-center;
+  }
+  .review-grid {
+    @apply mx-auto grid max-w-3xl grid-cols-2 gap-2 sm:grid-cols-3;
+  }
+  .summary-table {
+    @apply mx-auto w-full max-w-xl table-fixed;
+  }
+
+  /* Wide screens: five across, tools above each pad. */
+  @media (width >= 48rem) {
+    .writing-boxes {
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+    .writing-box {
+      @apply block;
+    }
+    .writing-box > .writing-pad {
+      width: 100%;
+    }
+    .writing-box-tools {
+      @apply mb-1 w-full flex-row;
+    }
+    .writing-box-label {
+      @apply static min-w-0 flex-1 flex-col items-center;
+    }
+  }
+
+  /* ---------- Words ---------- */
+  /* Phones: 4:5 photo above the answer. 22.5rem is everything that is not the photo. */
+  .word-stage {
+    --photo: min(100%, 26rem, max(14rem, (100svh - 22.5rem) * 0.8));
+    @apply relative mx-auto;
+    width: var(--photo);
+  }
+  .word-controls {
+    @apply mb-2 flex items-center gap-2;
+  }
+  .word-placeholder {
+    container-type: inline-size;
+    @apply grid size-full place-items-center;
+  }
+  .word-placeholder > span {
+    @apply whitespace-nowrap font-serif leading-none text-brand/80;
+  }
+  .word-card {
+    @apply overflow-hidden rounded-2xl border border-line bg-card;
+  }
+
+  /* Wide screens: photo left, answer right, with the feedback block fixed above the answer. */
+  @media (width >= 48rem) {
+    .word-stage {
+      --photo: min(26rem, 46%, max(15rem, (100svh - 13rem) * 0.8));
+      width: 100%;
+      max-width: 58rem;
+    }
+    .word-controls {
+      position: absolute;
+      z-index: 10;
+      top: 1.25rem;
+      right: 1.25rem;
+      left: calc(var(--photo) + 1.5rem);
+      margin: 0;
+    }
+    .word-card {
+      display: grid;
+      grid-template-columns: var(--photo) minmax(0, 1fr);
+    }
+    .word-answer {
+      @apply flex flex-col justify-center px-6 pb-4 pt-20;
+    }
   }
 }

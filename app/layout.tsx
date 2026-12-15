@@ -1,6 +1,7 @@
 import { Analytics } from '@vercel/analytics/next'
 import localFont from 'next/font/local'
 import type { Metadata, Viewport } from 'next'
+import { AppShell } from '@/components/shell/app-shell'
 import './globals.css'
 
 // Kana and serif headings only (49 KB). Rebuild with scripts/subset-fonts.py.
@@ -18,8 +19,8 @@ const kanaMincho = localFont({
 })
 
 export const metadata: Metadata = {
-  title: 'ことばの森 — 五十音の練習',
-  description: 'ひらがなとカタカナを、毎日少しずつ練習しよう。',
+  title: { default: 'ことばの森 | Learn kana', template: '%s | ことばの森' },
+  description: 'Learn to write hiragana and katakana, five at a time, and practice your first Japanese words.',
   icons: {
     icon: [
       {
@@ -40,12 +41,12 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  colorScheme: 'light dark',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: 'white' },
-    { media: '(prefers-color-scheme: dark)', color: 'black' },
-  ],
+  colorScheme: 'light',
+  themeColor: '#f7f1e5',
 }
+
+// Runs before first paint: only visitors with saved practice wait for it to load before seeing the boxes.
+const MARK_RETURNING_VISITOR = `try{if(Object.keys(localStorage).some(function(k){return /^kanaflow:v1:(preferences|session:)/.test(k)}))document.documentElement.dataset.saved=''}catch(e){}`
 
 export default function RootLayout({
   children,
@@ -53,9 +54,12 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="ja">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: MARK_RETURNING_VISITOR }} />
+      </head>
       <body className={`${kanaMincho.variable} antialiased`}>
-        {children}
+        <AppShell>{children}</AppShell>
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>

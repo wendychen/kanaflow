@@ -74,6 +74,11 @@ export const additionalKatakanaRows: KanaTableRow[] = [
   makeKatakanaOnlyRow('濁点つき旧仮名', [['ヷ', 'va'], ['ヸ', 'vi'], ['ヹ', 've'], ['ヺ', 'vo'], null]),
 ]
 
+export const allKatakanaCharacters = new Set(
+  [...gojuonRows, ...voicedRows, ...smallKanaRows, ...additionalHiraganaRows, ...additionalKatakanaRows]
+    .flatMap(({ cells }) => cells.flatMap((cell) => (cell ? [cell.katakana] : []))),
+)
+
 export const allHiraganaCharacters = new Set(
   [...gojuonRows, ...voicedRows, ...smallKanaRows, ...additionalHiraganaRows]
     .flatMap(({ cells }) => cells.flatMap((cell) => cell?.hiragana ? [cell.hiragana] : [])),

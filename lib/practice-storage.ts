@@ -6,7 +6,10 @@ const listeners = new Set<() => void>()
 const cache = new Map<string, unknown>()
 let saveFailed = false
 
+let version = 0
+
 function notify() {
+  version += 1
   listeners.forEach((listener) => listener())
 }
 
@@ -64,6 +67,11 @@ export function useStored<T>(store: Store<T>) {
   return useSyncExternalStore<T | null>(subscribe, store.get, () => null)
 }
 
+/** For reading a list of stores: false during hydration, and re-renders after any change. */
+export function useStorageReady() {
+  return useSyncExternalStore(subscribe, () => version, () => -1) >= 0
+}
+
 export function useSaveFailed() {
   return useSyncExternalStore(subscribe, () => saveFailed, () => false)
 }
@@ -77,14 +85,76 @@ function asStrings(value: unknown) {
 }
 
 export const preferencesStore = createStore('preferences', (value) => {
-  const { script, group, muted } = asObject(value)
+  const { script, group } = asObject(value)
   return {
-    script: script === 'カタカナ' ? 'カタカナ' as const : 'ひらがな' as const,
+    // The 100-box version saved the Japanese name.
+    script: script === 'katakana' || script === 'カタカナ' ? 'katakana' as const : 'hiragana' as const,
     group: typeof group === 'string' ? group : '',
-    muted: muted === true,
   }
 })
 
+export const ROUNDS = 3
+
+/** `byKeyboard` marks a box that was completed with Enter instead of drawing. */
+export type Box = { ink: string[]; byKeyboard: boolean }
+export type Session = {
+  round: number
+  step: 'write' | 'review' | 'finished'
+  /** rounds[round][position in the set] */
+  rounds: Box[][]
+  /** Positions already added to history, so redoing a box after Done never counts twice. */
+  recorded: number[]
+}
+
+export const EMPTY_BOX: Box = { ink: [], byKeyboard: false }
+
+export function isFilled(box: Box | undefined) {
+  return Boolean(box && (box.ink.length || box.byKeyboard))
+}
+
+export function emptySession(): Session {
+  return { round: 0, step: 'write', rounds: [], recorded: [] }
+}
+
+export function createSessionStore(setId: string) {
+  return createStore<Session>(`session:${setId}`, (value) => {
+    const { round, step, rounds, recorded } = asObject(value)
+    return {
+      round: Number.isInteger(round) ? Math.min(ROUNDS - 1, Math.max(0, round as number)) : 0,
+      step: step === 'review' || step === 'finished' ? step : 'write',
+      rounds: Array.isArray(rounds)
+        ? Array.from(rounds.slice(0, ROUNDS), (boxes) =>
+            Array.isArray(boxes)
+              ? Array.from(boxes, (box) => {
+                  const { ink, byKeyboard } = asObject(box)
+                  return { ink: asStrings(ink), byKeyboard: byKeyboard === true }
+                })
+              : [],
+          )
+        : [],
+      recorded: Array.isArray(recorded) ? recorded.filter((item): item is number => Number.isInteger(item)) : [],
+    }
+  })
+}
+
+/** Times each kana was written, and how many of those were from memory. */
+export type KanaHistory = Record<string, { writes: number; recalled: number }>
+
+export const MASTERY_RECALLS = 3
+
+export const historyStore = createStore<KanaHistory>('history', (value) =>
+  Object.fromEntries(Object.entries(asObject(value)).map(([character, entry]) => {
+    const { writes, recalled } = asObject(entry)
+    return [character, {
+      writes: typeof writes === 'number' ? writes : 0,
+      recalled: typeof recalled === 'number' ? recalled : 0,
+    }]
+  })),
+)
+
+export const migrationStore = createStore('migrated:v2', (value) => value === true)
+
+// The 100-box version's saved sets. Read once by lib/migrate-practice.ts and never written.
 export type CellProgress = { ink: string[]; done: boolean }
 export type SetProgress = { round: number; cells: Record<number, CellProgress> }
 
@@ -111,10 +181,15 @@ export function createAttemptStore(character: string) {
   return createStore(`attempted:${character}`, asStrings)
 }
 
+/** Which script the Words page last showed. */
+export const wordsScriptStore = createStore('words-script', (value) =>
+  value === 'katakana' ? 'katakana' as const : 'hiragana' as const,
+)
+
 export const practiceDaysStore = createStore('days', asStrings)
 
 // Local calendar date, not UTC: a streak must roll over at the learner's midnight.
-function dateKey(date: Date) {
+export function dateKey(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
