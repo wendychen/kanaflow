@@ -18,11 +18,13 @@ import {
   type WordsRecord,
 } from '@/lib/practice-storage'
 import { currentAnswers, quizScore, summarizeQuiz } from '@/lib/quiz'
+import { JlptBadge } from '@/components/jlpt-badge'
+import type { JlptLevel } from '@/lib/jlpt-levels'
 import { normalizeRomaji } from '@/lib/romaji'
 import { speak } from '@/lib/speech'
 import { useAutoplay } from '@/lib/use-autoplay'
 
-type WordPracticeProps = { character: string; words: VocabularyWord[]; availableKana: string[] }
+type WordPracticeProps = { character: string; words: (VocabularyWord & { level?: JlptLevel })[]; availableKana: string[] }
 
 function EmptyDeck({ character, availableKana }: Omit<WordPracticeProps, 'words'>) {
   return (
@@ -77,6 +79,21 @@ function WordDeck({ character, words, onFinish }: WordDeckProps) {
   const run = quiz && learnedWords && attemptedWords ? currentAnswers(quiz, learnedWords, attemptedWords) : null
   const { answered: answeredCount, correct: correctCount } = quizScore(words, run ?? {})
   const allAnswered = run !== null && answeredCount === words.length
+
+  // A link such as /kana/え#えき opens on that word's card.
+  useEffect(() => {
+    let name = ''
+    try {
+      name = decodeURIComponent(window.location.hash.slice(1))
+    } catch {
+      return
+    }
+    const index = words.findIndex(({ kana }) => kana === name)
+    const carousel = carouselRef.current
+    if (index < 0 || !carousel) return
+    setActiveIndex(index)
+    carousel.scrollTo({ left: index * carousel.clientWidth, behavior: 'instant' })
+  }, [words])
 
   useEffect(() => () => {
     window.clearTimeout(celebrationTimer.current)
@@ -280,6 +297,7 @@ function WordDeck({ character, words, onFinish }: WordDeckProps) {
                     <div className="flex min-w-0 items-center gap-2">
                       <span lang="ja" className={`min-w-0 max-w-[70%] break-all font-serif text-2xl text-ink lg:text-4xl ${/[\u30a1-\u30fa]/.test(word.kana) ? 'font-normal' : 'font-semibold'}`}>{word.kana}</span>
                       <span data-meaning className="min-w-0 flex-1 truncate text-sm text-muted">{word.meaning}</span>
+                      {word.level && <JlptBadge level={word.level} />}
                       <button
                         type="button"
                         onClick={() => setAudioMessage(speak(word.kana) ? '' : 'This browser can’t play audio.')}
