@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, BookOpen, Check, Volume2, X } from 'lucide-react'
 import type { VocabularyWord } from '../../vocabulary'
 import { normalizeRomaji } from '@/lib/romaji'
-import { createWordStore, recordPracticeDay, useSaveFailed, useStored } from '@/lib/practice-storage'
+import { createAttemptStore, createWordStore, recordPracticeDay, useSaveFailed, useStored } from '@/lib/practice-storage'
 
 function speakWord(word: string) {
   if (!('speechSynthesis' in window)) return false
@@ -26,6 +26,8 @@ export default function WordPractice({ character, words, availableKana }: WordPr
   const [incorrect, setIncorrect] = useState<Record<number, boolean>>({})
   const wordStore = useMemo(() => createWordStore(character), [character])
   const learnedWords = useStored(wordStore)
+  const attemptStore = useMemo(() => createAttemptStore(character), [character])
+  const attemptedWords = useStored(attemptStore)
   const saveFailed = useSaveFailed()
   const [celebration, setCelebration] = useState('')
   const [audioMessage, setAudioMessage] = useState('')
@@ -34,6 +36,8 @@ export default function WordPractice({ character, words, availableKana }: WordPr
   const celebrationTimer = useRef<number | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const correctCount = words.filter(({ kana }) => learnedWords?.includes(kana)).length
+  // Progress counts answers, right or wrong. Solved words count too, as they predate the attempt store.
+  const answeredCount = words.filter(({ kana }) => attemptedWords?.includes(kana) || learnedWords?.includes(kana)).length
 
   useEffect(() => () => {
     if (celebrationTimer.current !== null) window.clearTimeout(celebrationTimer.current)
@@ -51,12 +55,21 @@ export default function WordPractice({ character, words, availableKana }: WordPr
     const acceptedAnswers = [word.romaji, ...(word.alternatives ?? [])]
     const isCorrect = acceptedAnswers.some((acceptedAnswer) => normalizeRomaji(acceptedAnswer) === answer)
     setIncorrect((current) => ({ ...current, [index]: !isCorrect }))
+    const isFirstAttempt = !attemptStore.get().includes(word.kana)
+    if (isFirstAttempt) attemptStore.update((attempted) => [...attempted, word.kana])
 
+    let message = ''
     if (isCorrect) {
       wordStore.update((learned) => [...learned, word.kana])
       recordPracticeDay()
-      const isLast = words.every(({ kana }) => wordStore.get().includes(kana))
-      setCelebration(isLast ? `全${words.length}語クリア！` : '正解！その調子。')
+      message = '正解！その調子。'
+    }
+    const solved = wordStore.get()
+    const attempted = attemptStore.get()
+    if (isCorrect && words.every(({ kana }) => solved.includes(kana))) message = `全${words.length}語クリア！`
+    else if (isFirstAttempt && words.every(({ kana }) => attempted.includes(kana) || solved.includes(kana))) message = `全${words.length}語に回答！`
+    if (message) {
+      setCelebration(message)
       if (celebrationTimer.current !== null) window.clearTimeout(celebrationTimer.current)
       celebrationTimer.current = window.setTimeout(() => setCelebration(''), 1800)
     }
@@ -91,13 +104,8 @@ export default function WordPractice({ character, words, availableKana }: WordPr
 
         <section className="mt-7">
           <p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#be3a2e]">聞いて、書いてみよう</p>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h1 className="font-serif text-3xl font-semibold tracking-tight">「{character}」の単語カード</h1>
-              <p className="mt-2 text-sm text-[#675c52]">写真を見て、発音を聞き、ローマ字で答えよう。</p>
-            </div>
-            {words.length > 0 && <p className="rounded-full border border-[#dfd2bf] bg-[#fffaf0]/75 px-3 py-2 text-sm font-semibold">{learnedWords ? correctCount : '–'}<span className="text-[#675c52]"> / {words.length}語</span></p>}
-          </div>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight">「{character}」の単語カード</h1>
+          <p className="mt-2 text-sm text-[#675c52]">写真を見て、発音を聞き、ローマ字で答えよう。</p>
         </section>
 
         {words.length === 0 ? (
@@ -111,16 +119,22 @@ export default function WordPractice({ character, words, availableKana }: WordPr
           </section>
         ) : (
           <>
-            <div className="mt-5 h-2 overflow-hidden rounded-full bg-[#e7dac8]" role="progressbar" aria-label="単語の練習状況" aria-valuemin={0} aria-valuemax={words.length} aria-valuenow={correctCount}>
-              <div className="h-full rounded-full bg-[#be3a2e] transition-all" style={{ width: `${(correctCount / words.length) * 100}%` }} />
+            <div className="mt-5 flex h-2 overflow-hidden rounded-full bg-[#e7dac8]" role="progressbar" aria-label="回答した単語" aria-valuemin={0} aria-valuemax={words.length} aria-valuenow={answeredCount} aria-valuetext={`回答 ${answeredCount}、正解 ${correctCount}`}>
+              <div className="h-full bg-[#537d4d] transition-all" style={{ width: `${(correctCount / words.length) * 100}%` }} />
+              <div className="h-full bg-[#e7b33b] transition-all" style={{ width: `${((answeredCount - correctCount) / words.length) * 100}%` }} />
             </div>
 
             <div className="word-card-width mx-auto mt-4 flex items-center gap-2">
               {/* Always rendered at a fixed height: feedback recolors this block, so the card below never moves. */}
               <div className={`relative h-11 min-w-0 flex-1 rounded-xl border transition-colors duration-300 ${celebration ? 'border-[#e7b33b] bg-[#f8df9c]' : 'border-[#e8dac5] bg-[#efe4d2]'}`}>
-                <p className={`tabular-nums absolute inset-0 flex items-center justify-center text-sm font-semibold text-[#675c52] ${celebration ? 'invisible' : ''}`} aria-live="polite">
-                  {activeIndex + 1}<span className="px-1 text-[#675c52]">/</span>{words.length}<span className="ml-1 text-xs font-normal">語</span>
-                </p>
+                <div className={`absolute inset-0 flex flex-col items-center justify-center whitespace-nowrap tabular-nums text-[#675c52] ${celebration ? 'invisible' : ''}`}>
+                  <p className="text-sm font-semibold leading-5" aria-live="polite">
+                    {activeIndex + 1} / {words.length}<span className="ml-1 text-xs font-normal">語</span>
+                  </p>
+                  <p className="text-xs leading-4">
+                    回答 {learnedWords ? answeredCount : '–'}・<span className="font-semibold text-[#446b3f]">正解 {learnedWords ? correctCount : '–'}</span>
+                  </p>
+                </div>
                 <p className="absolute inset-0 flex items-center justify-center overflow-hidden whitespace-nowrap px-1 text-xs font-bold text-[#332d28]" role="status">
                   {celebration}
                 </p>
@@ -159,7 +173,9 @@ export default function WordPractice({ character, words, availableKana }: WordPr
               className="word-card-width relative mx-auto mt-3 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {words.map((word, index) => {
-                const result = learnedWords?.includes(word.kana) ? 'correct' : incorrect[index] ? 'incorrect' : undefined
+                // Until the learner types again, a missed word stays marked, including after a reload.
+                const isMissed = incorrect[index] ?? attemptedWords?.includes(word.kana)
+                const result = learnedWords?.includes(word.kana) ? 'correct' : isMissed ? 'incorrect' : undefined
                 const inputId = `romaji-answer-${index}`
                 const feedbackId = `romaji-feedback-${index}`
                 const inputStateClass = result === 'correct'

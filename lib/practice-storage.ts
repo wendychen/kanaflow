@@ -106,6 +106,11 @@ export function createWordStore(character: string) {
   return createStore(`words:${character}`, asStrings)
 }
 
+/** Words answered at least once, right or wrong. */
+export function createAttemptStore(character: string) {
+  return createStore(`attempted:${character}`, asStrings)
+}
+
 export const practiceDaysStore = createStore('days', asStrings)
 
 // Local calendar date, not UTC: a streak must roll over at the learner's midnight.
