@@ -37,5 +37,5 @@ export default async function KanaWordPage({ params }: KanaWordPageProps) {
   const character = decodeCharacter(rawCharacter)
   if (!allHiraganaCharacters.has(character)) notFound()
 
-  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} />
+  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} availableKana={Object.keys(vocabularyByKana)} />
 }

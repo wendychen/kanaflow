@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, BookOpen, Check, Sparkles, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Check, Volume2, X } from 'lucide-react'
 import type { VocabularyWord } from '../../vocabulary'
 import { normalizeRomaji } from '@/lib/romaji'
 import { createWordStore, recordPracticeDay, useSaveFailed, useStored } from '@/lib/practice-storage'
@@ -19,7 +19,9 @@ function speakWord(word: string) {
   return true
 }
 
-export default function WordPractice({ character, words }: { character: string; words: VocabularyWord[] }) {
+type WordPracticeProps = { character: string; words: VocabularyWord[]; availableKana: string[] }
+
+export default function WordPractice({ character, words, availableKana }: WordPracticeProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [incorrect, setIncorrect] = useState<Record<number, boolean>>({})
   const wordStore = useMemo(() => createWordStore(character), [character])
@@ -102,7 +104,7 @@ export default function WordPractice({ character, words }: { character: string; 
           <section className="mt-7 rounded-3xl border border-[#e8dac5] bg-[#fffaf0] p-7 text-center shadow-[0_12px_35px_rgba(98,70,41,0.06)] sm:p-10">
             <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-[#f9ecd8] text-[#be3a2e]"><BookOpen className="size-6" aria-hidden="true" /></div>
             <h2 className="mt-4 font-serif text-xl font-semibold">「{character}」の単語リストは準備中です</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#675c52]">今は「さ」を含む20語を練習できます。五十音表に戻って、別の文字を見ることもできます。</p>
+            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#675c52]">今は「{availableKana.join('・')}」の単語を練習できます。五十音表に戻って、別の文字を見ることもできます。</p>
             <Link href="/gojuon" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-[#be3a2e] px-5 py-2.5 text-sm font-semibold text-[#fff8e8] transition hover:bg-[#a72f27] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] focus-visible:ring-offset-2">
               五十音表へ戻る
             </Link>
@@ -113,21 +115,17 @@ export default function WordPractice({ character, words }: { character: string; 
               <div className="h-full rounded-full bg-[#be3a2e] transition-all" style={{ width: `${(correctCount / words.length) * 100}%` }} />
             </div>
 
-            {celebration && (
-              <div className="mt-4 flex items-center gap-3 rounded-2xl border border-[#e6c88f] bg-[#fff8e8] px-4 py-3" role="status" aria-live="polite">
-                <div className="grid size-9 place-items-center rounded-full bg-[#e7b33b] text-[#332d28]"><Sparkles className="size-4" aria-hidden="true" /></div>
-                <p className="text-sm font-bold">{celebration}</p>
+            <div className="word-card-width mx-auto mt-4 flex items-center gap-2">
+              {/* Always rendered at a fixed height: feedback recolors this block, so the card below never moves. */}
+              <div className={`relative h-11 min-w-0 flex-1 rounded-xl border transition-colors duration-300 ${celebration ? 'border-[#e7b33b] bg-[#f8df9c]' : 'border-[#e8dac5] bg-[#efe4d2]'}`}>
+                <p className={`tabular-nums absolute inset-0 flex items-center justify-center text-sm font-semibold text-[#675c52] ${celebration ? 'invisible' : ''}`} aria-live="polite">
+                  {activeIndex + 1}<span className="px-1 text-[#675c52]">/</span>{words.length}<span className="ml-1 text-xs font-normal">語</span>
+                </p>
+                <p className="absolute inset-0 flex items-center justify-center overflow-hidden whitespace-nowrap px-1 text-xs font-bold text-[#332d28]" role="status">
+                  {celebration}
+                </p>
               </div>
-            )}
-            {saveFailed && <p role="alert" className="mt-3 text-sm text-[#8d2923]">このブラウザーに保存できません。ページを閉じると練習は消えます。</p>}
-            {audioMessage && <p className="mt-3 text-xs text-[#675c52]" role="status">{audioMessage}</p>}
-
-            <div className="mx-auto mt-4 flex max-w-2xl items-center justify-between gap-4">
-              <p className="text-sm font-semibold tabular-nums text-[#675c52]" aria-live="polite">
-                {activeIndex + 1}<span className="px-1 text-[#675c52]">/</span>{words.length}<span className="ml-1 text-xs font-normal">語</span>
-              </p>
-              <div className="flex items-center gap-2">
-                <span className="hidden text-xs text-[#675c52] sm:inline">左右にスワイプして移動</span>
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => goToSlide(activeIndex - 1)}
@@ -158,7 +156,7 @@ export default function WordPractice({ character, words }: { character: string; 
                 setActiveIndex((current) => current === nextIndex ? current : nextIndex)
               }}
               aria-label="単語カード"
-              className="relative mx-auto mt-3 flex w-full max-w-2xl snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="word-card-width relative mx-auto mt-3 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {words.map((word, index) => {
                 const result = learnedWords?.includes(word.kana) ? 'correct' : incorrect[index] ? 'incorrect' : undefined
@@ -173,14 +171,15 @@ export default function WordPractice({ character, words }: { character: string; 
                 return (
                   <li key={`${word.kana}-${index}`} className="min-w-0 flex-[0_0_100%] snap-center px-1 pb-1">
                     <article className="overflow-hidden rounded-3xl border border-[#e8dac5] bg-[#fffaf0] shadow-[0_12px_35px_rgba(98,70,41,0.08)]">
-                      <figure className="relative h-[min(56vh,24rem)] min-h-52 overflow-hidden bg-[#efe4d2]">
+                      <figure className="relative aspect-[4/5] overflow-hidden bg-[#efe4d2]">
                         <Image
                           src={word.imageUrl}
                           alt={word.imageAlt}
                           fill
-                          sizes="(max-width: 672px) 100vw, 672px"
+                          sizes="(max-width: 384px) 100vw, 352px"
                           loading={index < 3 ? 'eager' : 'lazy'}
-                          className="object-cover"
+                          // The slight zoom hides dark edge lines baked into the さ photos.
+                          className="scale-[1.03] object-cover"
                         />
                         <button
                           type="button"
@@ -217,7 +216,7 @@ export default function WordPractice({ character, words }: { character: string; 
                           onKeyDown={(event) => {
                             if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
                             event.preventDefault()
-                            if (checkAnswer(index)) answerInputRefs.current[index + 1]?.focus()
+                            if (checkAnswer(index)) answerInputRefs.current[index + 1]?.focus({ preventScroll: true })
                           }}
                           onBlur={() => checkAnswer(index)}
                           readOnly={result === 'correct'}
@@ -230,7 +229,7 @@ export default function WordPractice({ character, words }: { character: string; 
                           placeholder="ローマ字で入力"
                           className={`w-full rounded-xl border px-4 py-3 text-base text-[#332d28] outline-none placeholder:text-[#675c52] focus-visible:ring-2 focus-visible:ring-[#be3a2e] sm:text-lg ${inputStateClass}`}
                         />
-                        <p id={feedbackId} className={`mt-2 min-h-5 text-sm ${result === 'correct' ? 'text-[#446b3f]' : result === 'incorrect' ? 'text-[#a53a2c]' : 'text-transparent'}`} aria-live="polite">
+                        <p id={feedbackId} className={`mt-2 h-5 truncate text-xs leading-5 ${result === 'correct' ? 'text-[#446b3f]' : result === 'incorrect' ? 'text-[#a53a2c]' : 'text-transparent'}`} aria-live="polite">
                           {result === 'correct' ? <><Check className="mr-1 inline size-4" aria-hidden="true" />正解！</> : result === 'incorrect' ? <><X className="mr-1 inline size-4" aria-hidden="true" />もう一度入力してみよう。</> : '　'}
                         </p>
                       </div>
@@ -239,6 +238,10 @@ export default function WordPractice({ character, words }: { character: string; 
                 )
               })}
             </ol>
+            {/* Notices go below the card for the same reason. */}
+            {saveFailed && <p role="alert" className="mt-3 text-sm text-[#8d2923]">このブラウザーに保存できません。ページを閉じると練習は消えます。</p>}
+            {audioMessage && <p className="mt-3 text-xs text-[#675c52]" role="status">{audioMessage}</p>}
+
           </>
         )}
       </div>
