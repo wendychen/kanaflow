@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
-import { ArrowLeft, BookOpen } from 'lucide-react'
+import { BookOpen, PencilLine, Volume2, X } from 'lucide-react'
 import {
   additionalHiraganaRows,
   additionalKatakanaRows,
@@ -12,128 +12,150 @@ import {
   type KanaScript,
   type KanaTableRow,
 } from '../kana-data'
-import { IntentLink } from './intent-link'
+import { ScriptToggle } from '@/components/script-toggle'
+import { findSetFor, readingOf } from '@/lib/kana-sets'
+import { emptySession, createSessionStore, historyStore, preferencesStore, useStored } from '@/lib/practice-storage'
+import { speak } from '@/lib/speech'
 
-const columns: Record<KanaScript, string[]> = {
-  hiragana: ['あ段', 'い段', 'う段', 'え段', 'お段'],
-  katakana: ['ア段', 'イ段', 'ウ段', 'エ段', 'オ段'],
+type Deck = { character: string; words: string[] }
+type Selection = { character: string; romaji: string }
+type Section = { title: string; headers?: string[]; rowNames: string[]; rows: KanaTableRow[] }
+
+const VOWELS = ['a', 'i', 'u', 'e', 'o']
+
+function sectionsFor(script: KanaScript): Section[] {
+  return [
+    { title: 'Basic kana', headers: VOWELS, rowNames: ['', 'k', 's', 't', 'n', 'h', 'm', 'y', 'r', 'w', ''], rows: gojuonRows },
+    { title: 'Voiced sounds', headers: VOWELS, rowNames: ['g', 'z', 'd', 'b', 'p'], rows: voicedRows },
+    { title: 'Small kana', rowNames: ['', ''], rows: smallKanaRows },
+    {
+      title: 'Rare kana',
+      rowNames: ['', ''],
+      rows: script === 'hiragana' ? additionalHiraganaRows : [...additionalHiraganaRows, ...additionalKatakanaRows],
+    },
+  ]
 }
 
-function KanaTable({ rows, script }: { rows: KanaTableRow[]; script: KanaScript }) {
-  const isHiragana = script === 'hiragana'
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse" aria-label={isHiragana ? 'ひらがなの五十音表' : 'カタカナの五十音表'}>
-        <thead>
-          <tr className="border-b border-[#eadfce] text-[10px] font-medium text-[#675c52] sm:text-xs">
-            <th scope="col" className="w-10 py-2 text-left sm:w-20 sm:px-1">行</th>
-            {columns[script].map((column) => <th key={column} scope="col" className="px-0.5 py-2 text-center">{column}</th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.label} className="border-b border-[#f0e8dc] last:border-0">
-              <th scope="row" className="py-1.5 text-left text-[10px] sm:px-1 font-semibold text-[#675c52] sm:text-xs">{row.label}</th>
-              {row.cells.map((cell, index) => {
-                const character = cell ? (isHiragana ? cell.hiragana : cell.katakana) : null
-
-                return (
-                  <td key={`${row.label}-${index}`} className="py-1.5 text-center sm:px-1">
-                    {character ? isHiragana ? (
-                      <IntentLink
-                        href={`/kana/${encodeURIComponent(character)}`}
-                        aria-label={`${character}を含む単語を練習`}
-                        className="mx-auto grid aspect-square w-full max-w-14 place-items-center rounded-xl font-serif text-xl text-[#332d28] transition hover:bg-[#f8eddd] hover:text-[#be3a2e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] sm:text-2xl"
-                      >
-                        {character}
-                      </IntentLink>
-                    ) : (
-                      <span className="mx-auto grid aspect-square w-full max-w-14 place-items-center font-serif text-xl text-[#332d28] sm:text-2xl">{character}</span>
-                    ) : (
-                      <span aria-hidden="true" className="mx-auto grid aspect-square w-full max-w-14 place-items-center text-[#d6c7b4]">·</span>
-                    )}
-                  </td>
-                )
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function KanaSection({ title, description, rows, script }: { title: string; description?: string; rows: KanaTableRow[]; script: KanaScript }) {
-  return (
-    <section className="mt-5 rounded-3xl border border-[#e8dac5] bg-[#fffaf0] px-2 py-3 shadow-[0_12px_35px_rgba(98,70,41,0.06)] sm:p-5">
-      <div className="mb-3 px-1">
-        <h2 className="font-serif text-lg font-semibold text-[#332d28]">{title}</h2>
-        {description && <p className="mt-1 text-xs text-[#675c52]">{description}</p>}
-      </div>
-      <KanaTable rows={rows} script={script} />
-    </section>
-  )
-}
-
-export default function KanaChart() {
+export default function KanaChart({ decks }: { decks: Deck[] }) {
   const [script, setScript] = useState<KanaScript>('hiragana')
-  const isHiragana = script === 'hiragana'
-  const additionalRows = isHiragana ? additionalHiraganaRows : [...additionalHiraganaRows, ...additionalKatakanaRows]
+  const [selected, setSelected] = useState<Selection | null>(null)
+  const history = useStored(historyStore)
+
+  const deckFor = (character: string) => decks.find((deck) => deck.character === character)
+  const toneFor = (character: string) => (history?.[character]?.writes ? 'bg-[#f8ecc9]' : '')
+  const deck = selected ? deckFor(selected.character) : undefined
+  const progress = selected ? history?.[selected.character] : undefined
+
+  const openInPractice = (character: string) => {
+    const set = findSetFor(character)
+    if (!set) return
+    preferencesStore.update((current) => ({ ...current, script: set.script, group: set.id }))
+    createSessionStore(set.id).update((session) => (session.step === 'finished' ? emptySession() : session))
+  }
 
   return (
-    <main className="min-h-screen bg-[#f7f1e5] text-[#2f2b27]">
-      <div className="mx-auto w-full max-w-4xl px-4 pb-12 pt-5 sm:px-7 sm:pt-7">
-        <header className="flex items-center justify-between">
-          <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-full px-2 py-2 text-sm font-semibold text-[#675c52] transition hover:bg-[#efe4d2] hover:text-[#be3a2e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            練習へ戻る
-          </Link>
-          <div className="flex items-center gap-2 rounded-full border border-[#dfd2bf] bg-[#fffaf0]/75 px-3 py-2 text-xs font-semibold text-[#675c52]">
-            <BookOpen className="size-4 text-[#be3a2e]" aria-hidden="true" />
-            文字を見て練習
-          </div>
-        </header>
-
-        <section className="mt-7">
-          <p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#be3a2e]">かなの早見表</p>
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">五十音表</h1>
-          <p className="mt-2 text-sm text-[#675c52]">ひらがなを選ぶと、その文字を含む単語練習に進みます。</p>
-        </section>
-
-        <div className="mt-5 grid grid-cols-2 rounded-xl bg-[#e9dfcf] p-1.5" role="group" aria-label="文字の種類">
-          {(['hiragana', 'katakana'] as const).map((item) => {
-            const label = item === 'hiragana' ? 'ひらがな' : 'カタカナ'
-            return (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={script === item}
-                onClick={() => setScript(item)}
-                className={`min-h-11 rounded-lg py-2.5 text-sm font-semibold transition-all ${script === item ? 'bg-[#fffaf0] text-[#be3a2e] shadow-sm' : 'text-[#675c52]'}`}
-              >
-                {label}
-              </button>
-            )
-          })}
+    <div className={`page lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6 ${selected ? 'max-lg:pb-64' : ''}`}>
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="page-title">Kana chart</h1>
+          <ScriptToggle value={script} onChange={(next) => { setScript(next); setSelected(null) }} />
         </div>
+        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-brand" />Has words</span>
+          <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-[#f8ecc9]" />Practiced</span>
+        </p>
 
-        <KanaSection
-          title="五十音"
-          description={isHiragana ? '基本の46文字。文字をタップして単語練習へ。' : '基本の46文字。'}
-          rows={gojuonRows}
-          script={script}
-        />
-        <KanaSection title="濁音・半濁音" rows={voicedRows} script={script} />
-        <KanaSection title="小さい文字" rows={smallKanaRows} script={script} />
-        <KanaSection title="追加・まれな文字" rows={additionalRows} script={script} />
+        {sectionsFor(script).map(({ title, headers, rowNames, rows }) => (
+          <section key={title} className="panel mt-3 py-2 sm:p-4">
+            <h2 className="px-2 font-serif text-lg font-semibold">{title}</h2>
+            <table className="w-full table-fixed border-collapse" aria-label={title}>
+              <colgroup>
+                <col className="w-6 sm:w-10" />
+                {VOWELS.map((vowel) => <col key={vowel} />)}
+              </colgroup>
+              {headers && (
+                <thead>
+                  <tr className="text-xs text-muted">
+                    <td />
+                    {headers.map((header) => <th key={header} scope="col" className="py-1 font-semibold">{header}</th>)}
+                  </tr>
+                </thead>
+              )}
+              <tbody>
+                {rows.map((row, rowIndex) => (
+                  <tr key={row.label}>
+                    {rowNames[rowIndex]
+                      ? <th scope="row" className="text-center text-xs font-semibold text-muted">{rowNames[rowIndex]}</th>
+                      : <td />}
+                    {row.cells.map((cell, column) => {
+                      const character = cell ? (script === 'hiragana' ? cell.hiragana : cell.katakana) : null
+                      if (!cell || !character) return <td key={column} />
+                      const reading = readingOf({ character, romaji: cell.romaji })
+                      const hasWords = Boolean(deckFor(character))
+                      return (
+                        <td key={column} className="p-px sm:p-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelected({ character, romaji: cell.romaji })}
+                            aria-pressed={selected?.character === character}
+                            aria-label={`${character} (${reading})${hasWords ? ', has words' : ''}`}
+                            className={`relative flex h-14 w-full min-w-11 flex-col items-center justify-center rounded-xl border hover:bg-sand ${selected?.character === character ? 'border-brand' : 'border-transparent'} ${toneFor(character)}`}
+                          >
+                            <span lang="ja" className="font-serif text-2xl leading-7 text-ink">{character}</span>
+                            <span className="text-xs leading-4 text-muted">{cell.romaji}</span>
+                            {hasWords && <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-brand" />}
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ))}
+      </section>
 
-        {!isHiragana && (
-          <p className="mt-4 rounded-2xl border border-[#e8dac5] bg-[#efe4d2]/70 p-4 text-xs leading-relaxed text-[#675c52]">
-            単語練習は、ひらがな表の文字を選ぶと開きます。
-          </p>
+      <aside
+        aria-label="Selected kana"
+        aria-live="polite"
+        className={`panel p-4 max-lg:fixed max-lg:inset-x-2 max-lg:bottom-[calc(4.5rem+env(safe-area-inset-bottom))] max-lg:z-10 max-lg:shadow-xl lg:sticky lg:top-8 ${selected ? '' : 'max-lg:hidden'}`}
+      >
+        {selected ? (
+          <>
+            <div className="flex items-center gap-3">
+              <p lang="ja" className="font-serif text-5xl leading-none text-ink lg:text-8xl">{selected.character}</p>
+              <div className="min-w-0 flex-1">
+                <p className="font-bold">{readingOf(selected)}</p>
+                <p className="text-xs text-muted">
+                  Written {progress?.writes ?? 0}, from memory {progress?.recalled ?? 0}
+                </p>
+              </div>
+              <button type="button" className="icon-button lg:hidden" onClick={() => setSelected(null)} aria-label="Close">
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+            {deck && <p lang="ja" className="mt-3 truncate text-sm text-muted">{deck.words.slice(0, 5).join('、')}</p>}
+            <div className="mt-3 grid grid-cols-3 gap-2 lg:grid-cols-1">
+              <button type="button" className="secondary-button px-2" onClick={() => speak(selected.character)}>
+                <Volume2 className="size-4" aria-hidden="true" />Play
+              </button>
+              <Link href="/" className="primary-button px-2" onClick={() => openInPractice(selected.character)}>
+                <PencilLine className="size-4" aria-hidden="true" />Write
+              </Link>
+              {deck ? (
+                <Link href={`/kana/${encodeURIComponent(deck.character)}`} className="secondary-button px-2">
+                  <BookOpen className="size-4" aria-hidden="true" />Words
+                </Link>
+              ) : (
+                <p className="grid place-items-center text-center text-xs text-muted lg:py-2">No everyday words</p>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="py-6 text-center text-sm text-muted">Choose a kana to hear it, write it or practice its words.</p>
         )}
-      </div>
-    </main>
+      </aside>
+    </div>
   )
 }

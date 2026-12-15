@@ -14,9 +14,9 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 
 HIRAGANA = set(range(0x3041, 0x3097))
-KATAKANA = set(range(0x30A1, 0x30FB))
-# Every non-hiragana character in a semibold serif heading.
-HEADINGS = set(map(ord, "0123456789、「」カストドリ・ー中五備加十半単回字小文森準濁表語追音"))
+KATAKANA = set(range(0x30A1, 0x30FD))
+# Every non-hiragana character in a semibold serif heading: Latin, plus the kanji in the brand.
+HEADINGS = set(range(0x20, 0x7F)) | set(map(ord, "森ー’“”"))
 OUTPUT = Path(__file__).resolve().parent.parent / "app" / "fonts"
 
 for weight, characters in ((400, HIRAGANA | KATAKANA), (600, HIRAGANA | HEADINGS)):

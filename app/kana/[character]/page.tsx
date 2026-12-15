@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { allHiraganaCharacters } from '../../kana-data'
-import { vocabularyByKana } from '../../vocabulary'
+import { allHiraganaCharacters, allKatakanaCharacters } from '../../kana-data'
+import { decksByScript, vocabularyByKana } from '../../vocabulary'
 import WordPractice from './word-practice'
 
 type KanaWordPageProps = {
@@ -12,7 +12,7 @@ type KanaWordPageProps = {
 export const dynamicParams = false
 
 export function generateStaticParams() {
-  return [...allHiraganaCharacters].map((character) => ({ character }))
+  return [...allHiraganaCharacters, ...allKatakanaCharacters].map((character) => ({ character }))
 }
 
 function decodeCharacter(character: string) {
@@ -27,15 +27,17 @@ export async function generateMetadata({ params }: KanaWordPageProps): Promise<M
   const { character: rawCharacter } = await params
   const character = decodeCharacter(rawCharacter)
   return {
-    title: `「${character}」の単語練習 — ことばの森`,
-    description: `「${character}」を含む単語を聞いて、ローマ字で練習しよう。`,
+    title: `Words with ${character}`,
+    description: `Listen to words with ${character}, see what they mean and type them in romaji.`,
   }
 }
 
 export default async function KanaWordPage({ params }: KanaWordPageProps) {
   const { character: rawCharacter } = await params
   const character = decodeCharacter(rawCharacter)
-  if (!allHiraganaCharacters.has(character)) notFound()
+  const isHiragana = allHiraganaCharacters.has(character)
+  if (!isHiragana && !allKatakanaCharacters.has(character)) notFound()
+  const script = isHiragana ? 'hiragana' : 'katakana'
 
-  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} availableKana={Object.keys(vocabularyByKana)} />
+  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} availableKana={Object.keys(decksByScript[script])} />
 }

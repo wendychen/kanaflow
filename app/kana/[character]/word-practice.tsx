@@ -3,264 +3,354 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, BookOpen, Check, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Eye, Volume2, VolumeX, X } from 'lucide-react'
 import type { VocabularyWord } from '../../vocabulary'
+import { QuizResult } from './quiz-result'
+import {
+  addRecord,
+  createAttemptStore,
+  createQuizStore,
+  createWordStore,
+  preferencesStore,
+  recordPracticeDay,
+  useStored,
+  type QuizAnswer,
+  type WordsRecord,
+} from '@/lib/practice-storage'
+import { currentAnswers, quizScore, summarizeQuiz } from '@/lib/quiz'
 import { normalizeRomaji } from '@/lib/romaji'
-import { createAttemptStore, createWordStore, recordPracticeDay, useSaveFailed, useStored } from '@/lib/practice-storage'
-
-function speakWord(word: string) {
-  if (!('speechSynthesis' in window)) return false
-
-  window.speechSynthesis.cancel()
-  const utterance = new SpeechSynthesisUtterance(word)
-  utterance.lang = 'ja-JP'
-  utterance.rate = 0.85
-  window.speechSynthesis.speak(utterance)
-  return true
-}
+import { speak } from '@/lib/speech'
+import { useAutoplay } from '@/lib/use-autoplay'
 
 type WordPracticeProps = { character: string; words: VocabularyWord[]; availableKana: string[] }
 
+function EmptyDeck({ character, availableKana }: Omit<WordPracticeProps, 'words'>) {
+  return (
+    <section className="page">
+      <h1 className="page-title">
+        No words with <span lang="ja" className="font-normal">{character}</span>
+      </h1>
+      <p className="mt-2 text-sm text-muted">This kana has no everyday word worth learning yet. Practice writing it, or choose a kana with words:</p>
+      <ul className="mt-3 flex flex-wrap gap-2">
+        {availableKana.map((kana) => (
+          <li key={kana}>
+            <Link href={`/kana/${encodeURIComponent(kana)}`} prefetch={false} lang="ja" className="secondary-button min-w-12 font-serif text-xl font-normal">
+              {kana}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 export default function WordPractice({ character, words, availableKana }: WordPracticeProps) {
+  if (words.length === 0) return <EmptyDeck character={character} availableKana={availableKana} />
+  return <DeckSession key={character} character={character} words={words} />
+}
+
+/** The quiz, then its result. WordDeck remounts for each run, so typing and scroll position reset too. */
+function DeckSession({ character, words }: Omit<WordPracticeProps, 'availableKana'>) {
+  const [result, setResult] = useState<WordsRecord | null>(null)
+  if (result) return <QuizResult result={result} onRestart={() => setResult(null)} />
+  return <WordDeck character={character} words={words} onFinish={setResult} />
+}
+
+type WordDeckProps = Omit<WordPracticeProps, 'availableKana'> & { onFinish: (result: WordsRecord) => void }
+
+function WordDeck({ character, words, onFinish }: WordDeckProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [incorrect, setIncorrect] = useState<Record<number, boolean>>({})
   const wordStore = useMemo(() => createWordStore(character), [character])
   const learnedWords = useStored(wordStore)
   const attemptStore = useMemo(() => createAttemptStore(character), [character])
   const attemptedWords = useStored(attemptStore)
-  const saveFailed = useSaveFailed()
   const [celebration, setCelebration] = useState('')
   const [audioMessage, setAudioMessage] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
   const answerInputRefs = useRef<Array<HTMLInputElement | null>>([])
   const carouselRef = useRef<HTMLOListElement | null>(null)
-  const celebrationTimer = useRef<number | null>(null)
-  const [activeIndex, setActiveIndex] = useState(0)
-  const correctCount = words.filter(({ kana }) => learnedWords?.includes(kana)).length
-  // Progress counts answers, right or wrong. Solved words count too, as they predate the attempt store.
-  const answeredCount = words.filter(({ kana }) => attemptedWords?.includes(kana) || learnedWords?.includes(kana)).length
+  const celebrationTimer = useRef<number | undefined>(undefined)
+
+  const quizStore = useMemo(() => createQuizStore(character), [character])
+  const quiz = useStored(quizStore)
+  const run = quiz && learnedWords && attemptedWords ? currentAnswers(quiz, learnedWords, attemptedWords) : null
+  const { answered: answeredCount, correct: correctCount } = quizScore(words, run ?? {})
+  const allAnswered = run !== null && answeredCount === words.length
 
   useEffect(() => () => {
-    if (celebrationTimer.current !== null) window.clearTimeout(celebrationTimer.current)
+    window.clearTimeout(celebrationTimer.current)
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   }, [])
 
-  /** Returns whether the word is solved. Reads the store directly because Enter and blur fire before a re-render. */
+  // These read the stores directly, because Enter, blur and click can fire before a re-render.
+  const readRun = () => currentAnswers(quizStore.get(), wordStore.get(), attemptStore.get())
+
+  const celebrate = (message: string) => {
+    setCelebration(message)
+    window.clearTimeout(celebrationTimer.current)
+    celebrationTimer.current = window.setTimeout(() => setCelebration(''), 1800)
+  }
+
+  const finish = () => {
+    const current = readRun()
+    // Also guards against a second tab that already finished this run.
+    if (quizScore(words, current).answered < words.length) return
+    const record = addRecord(summarizeQuiz(character, words, current)) as WordsRecord
+    recordPracticeDay(0)
+    quizStore.update(() => ({ started: true, answers: {} }))
+    onFinish(record)
+  }
+
+  const saveAnswer = (kana: string, answer: QuizAnswer) => {
+    const next = { ...readRun(), [kana]: answer }
+    quizStore.update(() => ({ started: true, answers: next }))
+    // With nothing left to retry, the result opens by itself.
+    if (quizScore(words, next).resolved === words.length) finish()
+  }
+
+  /** Returns whether the card is settled: correct or revealed. */
   const checkAnswer = (index: number) => {
     const word = words[index]
     if (!word) return false
-    if (wordStore.get().includes(word.kana)) return true
+    const current = readRun()
+    const previous = current[word.kana]
+    if (previous && previous.result !== 'missed') return true
     const answer = normalizeRomaji(answers[index] ?? '')
     if (!answer) return false
 
     const acceptedAnswers = [word.romaji, ...(word.alternatives ?? [])]
     const isCorrect = acceptedAnswers.some((acceptedAnswer) => normalizeRomaji(acceptedAnswer) === answer)
-    setIncorrect((current) => ({ ...current, [index]: !isCorrect }))
-    const isFirstAttempt = !attemptStore.get().includes(word.kana)
-    if (isFirstAttempt) attemptStore.update((attempted) => [...attempted, word.kana])
-
-    let message = ''
+    setIncorrect((latest) => ({ ...latest, [index]: !isCorrect }))
     if (isCorrect) {
-      wordStore.update((learned) => [...learned, word.kana])
+      if (!wordStore.get().includes(word.kana)) wordStore.update((learned) => [...learned, word.kana])
       recordPracticeDay()
-      message = '正解！その調子。'
+      celebrate('Correct!')
+    } else if (!previous && quizScore(words, current).answered === words.length - 1) {
+      celebrate(`All ${words.length} answered!`)
     }
-    const solved = wordStore.get()
-    const attempted = attemptStore.get()
-    if (isCorrect && words.every(({ kana }) => solved.includes(kana))) message = `全${words.length}語クリア！`
-    else if (isFirstAttempt && words.every(({ kana }) => attempted.includes(kana) || solved.includes(kana))) message = `全${words.length}語に回答！`
-    if (message) {
-      setCelebration(message)
-      if (celebrationTimer.current !== null) window.clearTimeout(celebrationTimer.current)
-      celebrationTimer.current = window.setTimeout(() => setCelebration(''), 1800)
+    if (isCorrect || !previous) {
+      saveAnswer(word.kana, { result: isCorrect ? 'correct' : 'missed', firstTry: isCorrect && !previous })
     }
     return isCorrect
   }
 
-  const playWord = (word: string) => {
-    setAudioMessage(speakWord(word) ? '' : 'このブラウザーでは音声を再生できません。')
+  const reveal = (index: number) => {
+    const word = words[index]
+    setAnswers((current) => ({ ...current, [index]: word.romaji }))
+    saveAnswer(word.kana, { result: 'revealed', firstTry: false })
+    speak(word.kana)
+    answerInputRefs.current[index]?.focus({ preventScroll: true })
+  }
+
+  const preferences = useStored(preferencesStore)
+  const autoplay = preferences !== null && !preferences.muted
+  useAutoplay(words[activeIndex].kana, activeIndex, autoplay, carouselRef)
+
+  const toggleAutoplay = () => {
+    if (autoplay && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+    preferencesStore.update((current) => ({ ...current, muted: !current.muted }))
+  }
+
+  const submit = (index: number) => {
+    let target = index
+    if (checkAnswer(index)) {
+      target = index + 1
+      // After the last card, go back to the first one still open.
+      if (target >= words.length) {
+        const latest = readRun()
+        const open = words.findIndex(({ kana }) => !latest[kana] || latest[kana].result === 'missed')
+        target = open >= 0 ? open : index
+      }
+    }
+    // preventScroll keeps the page still. The carousel handles the sideways move.
+    answerInputRefs.current[target]?.focus({ preventScroll: true })
   }
 
   const goToSlide = (index: number) => {
     const carousel = carouselRef.current
-    if (!carousel || words.length === 0) return
-
+    if (!carousel) return
     const nextIndex = Math.min(Math.max(index, 0), words.length - 1)
     setActiveIndex(nextIndex)
     carousel.scrollTo({ left: nextIndex * carousel.clientWidth, behavior: 'smooth' })
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f1e5] text-[#2f2b27]">
-      <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-5 sm:px-7 sm:pt-7">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/gojuon" className="inline-flex min-h-11 items-center gap-2 rounded-full px-2 py-2 text-sm font-semibold text-[#675c52] transition hover:bg-[#efe4d2] hover:text-[#be3a2e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            五十音表へ戻る
+    <section className="page">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="page-title">
+          Words with <span lang="ja" className="font-normal">{character}</span>
+        </h1>
+        <div className="flex shrink-0 items-center gap-3">
+          <button
+            type="button"
+            data-autoplay
+            disabled={preferences === null}
+            aria-pressed={autoplay}
+            onClick={toggleAutoplay}
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${autoplay ? 'border-brand bg-card text-brand' : 'border-line bg-sand text-muted'}`}
+          >
+            {autoplay ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}
+            Autoplay
+          </button>
+          {/* Phones already have the Words tab. */}
+          <Link href="/words" className="hidden min-h-11 items-center text-sm font-semibold text-brand underline underline-offset-4 sm:inline-flex">
+            All decks
           </Link>
-          <Link href="/" className="inline-flex min-h-11 items-center text-xs font-semibold text-[#be3a2e] underline decoration-[#d9b4a4] underline-offset-4 hover:text-[#8d2923]">
-            書き練習へ
-          </Link>
-        </header>
-
-        <section className="mt-7">
-          <p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#be3a2e]">聞いて、書いてみよう</p>
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">「{character}」の単語カード</h1>
-          <p className="mt-2 text-sm text-[#675c52]">写真を見て、発音を聞き、ローマ字で答えよう。</p>
-        </section>
-
-        {words.length === 0 ? (
-          <section className="mt-7 rounded-3xl border border-[#e8dac5] bg-[#fffaf0] p-7 text-center shadow-[0_12px_35px_rgba(98,70,41,0.06)] sm:p-10">
-            <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-[#f9ecd8] text-[#be3a2e]"><BookOpen className="size-6" aria-hidden="true" /></div>
-            <h2 className="mt-4 font-serif text-xl font-semibold">「{character}」の単語リストは準備中です</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#675c52]">今は「{availableKana.join('・')}」の単語を練習できます。五十音表に戻って、別の文字を見ることもできます。</p>
-            <Link href="/gojuon" className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-[#be3a2e] px-5 py-2.5 text-sm font-semibold text-[#fff8e8] transition hover:bg-[#a72f27] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] focus-visible:ring-offset-2">
-              五十音表へ戻る
-            </Link>
-          </section>
-        ) : (
-          <>
-            <div className="mt-5 flex h-2 overflow-hidden rounded-full bg-[#e7dac8]" role="progressbar" aria-label="回答した単語" aria-valuemin={0} aria-valuemax={words.length} aria-valuenow={answeredCount} aria-valuetext={`回答 ${answeredCount}、正解 ${correctCount}`}>
-              <div className="h-full bg-[#537d4d] transition-all" style={{ width: `${(correctCount / words.length) * 100}%` }} />
-              <div className="h-full bg-[#e7b33b] transition-all" style={{ width: `${((answeredCount - correctCount) / words.length) * 100}%` }} />
-            </div>
-
-            <div className="word-card-width mx-auto mt-4 flex items-center gap-2">
-              {/* Always rendered at a fixed height: feedback recolors this block, so the card below never moves. */}
-              <div className={`relative h-11 min-w-0 flex-1 rounded-xl border transition-colors duration-300 ${celebration ? 'border-[#e7b33b] bg-[#f8df9c]' : 'border-[#e8dac5] bg-[#efe4d2]'}`}>
-                <div className={`absolute inset-0 flex flex-col items-center justify-center whitespace-nowrap tabular-nums text-[#675c52] ${celebration ? 'invisible' : ''}`}>
-                  <p className="text-sm font-semibold leading-5" aria-live="polite">
-                    {activeIndex + 1} / {words.length}<span className="ml-1 text-xs font-normal">語</span>
-                  </p>
-                  <p className="text-xs leading-4">
-                    回答 {learnedWords ? answeredCount : '–'}・<span className="font-semibold text-[#446b3f]">正解 {learnedWords ? correctCount : '–'}</span>
-                  </p>
-                </div>
-                <p className="absolute inset-0 flex items-center justify-center overflow-hidden whitespace-nowrap px-1 text-xs font-bold text-[#332d28]" role="status">
-                  {celebration}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goToSlide(activeIndex - 1)}
-                  disabled={activeIndex === 0}
-                  aria-label="前の単語"
-                  className="grid size-11 place-items-center rounded-full border border-[#dfd2bf] bg-[#fffaf0] text-[#6c5d51] transition hover:bg-[#f2e5d2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ArrowLeft className="size-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => goToSlide(activeIndex + 1)}
-                  disabled={activeIndex === words.length - 1}
-                  aria-label="次の単語"
-                  className="grid size-11 place-items-center rounded-full border border-[#dfd2bf] bg-[#fffaf0] text-[#6c5d51] transition hover:bg-[#f2e5d2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <ArrowRight className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <ol
-              ref={carouselRef}
-              onScroll={(event) => {
-                const carousel = event.currentTarget
-                if (carousel.clientWidth === 0) return
-                const nextIndex = Math.round(carousel.scrollLeft / carousel.clientWidth)
-                setActiveIndex((current) => current === nextIndex ? current : nextIndex)
-              }}
-              aria-label="単語カード"
-              className="word-card-width relative mx-auto mt-3 flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {words.map((word, index) => {
-                // Until the learner types again, a missed word stays marked, including after a reload.
-                const isMissed = incorrect[index] ?? attemptedWords?.includes(word.kana)
-                const result = learnedWords?.includes(word.kana) ? 'correct' : isMissed ? 'incorrect' : undefined
-                const inputId = `romaji-answer-${index}`
-                const feedbackId = `romaji-feedback-${index}`
-                const inputStateClass = result === 'correct'
-                  ? 'border-[#537d4d] bg-[#f2f8ee]'
-                  : result === 'incorrect'
-                    ? 'border-[#a53a2c] bg-[#fff4ef]'
-                    : 'border-[#8f8173] bg-[#fffaf0]'
-
-                return (
-                  <li key={`${word.kana}-${index}`} className="min-w-0 flex-[0_0_100%] snap-center px-1 pb-1">
-                    <article className="overflow-hidden rounded-3xl border border-[#e8dac5] bg-[#fffaf0] shadow-[0_12px_35px_rgba(98,70,41,0.08)]">
-                      <figure className="relative aspect-[4/5] overflow-hidden bg-[#efe4d2]">
-                        <Image
-                          src={word.imageUrl}
-                          alt={word.imageAlt}
-                          fill
-                          sizes="(max-width: 384px) 100vw, 352px"
-                          loading={index < 3 ? 'eager' : 'lazy'}
-                          // The slight zoom hides dark edge lines baked into the さ photos.
-                          className="scale-[1.03] object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => playWord(word.kana)}
-                          aria-label={`「${word.kana}」の発音を聞く`}
-                          className="absolute right-4 top-4 grid size-12 place-items-center rounded-full border border-white/70 bg-[#fffaf0]/90 text-[#be3a2e] shadow-sm backdrop-blur transition hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]"
-                        >
-                          <Volume2 className="size-5" aria-hidden="true" />
-                        </button>
-                      </figure>
-                      <div className="p-4 sm:p-6">
-                        <div className="mb-3 flex items-baseline justify-between gap-3">
-                          <span className="font-serif text-2xl font-semibold text-[#332d28] sm:text-3xl" lang="ja">{word.kana}</span>
-                          <span className="truncate text-xs text-[#675c52] sm:text-sm">{word.imageCaption}</span>
-                        </div>
-                        <label htmlFor={inputId} className="sr-only">「{word.kana}」のローマ字</label>
-                        <input
-                          ref={(input) => {
-                            answerInputRefs.current[index] = input
-                          }}
-                          id={inputId}
-                          type="text"
-                          value={answers[index] ?? (result === 'correct' ? word.romaji : '')}
-                          disabled={learnedWords === null}
-                          onFocus={() => {
-                            setActiveIndex(index)
-                            const carousel = carouselRef.current
-                            if (carousel) carousel.scrollTo({ left: index * carousel.clientWidth, behavior: 'smooth' })
-                          }}
-                          onChange={(event) => {
-                            setAnswers((current) => ({ ...current, [index]: event.target.value }))
-                            setIncorrect((current) => ({ ...current, [index]: false }))
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return
-                            event.preventDefault()
-                            if (checkAnswer(index)) answerInputRefs.current[index + 1]?.focus({ preventScroll: true })
-                          }}
-                          onBlur={() => checkAnswer(index)}
-                          readOnly={result === 'correct'}
-                          aria-invalid={result === 'incorrect'}
-                          aria-describedby={feedbackId}
-                          autoCapitalize="none"
-                          autoComplete="off"
-                          spellCheck={false}
-                          inputMode="text"
-                          placeholder="ローマ字で入力"
-                          className={`w-full rounded-xl border px-4 py-3 text-base text-[#332d28] outline-none placeholder:text-[#675c52] focus-visible:ring-2 focus-visible:ring-[#be3a2e] sm:text-lg ${inputStateClass}`}
-                        />
-                        <p id={feedbackId} className={`mt-2 h-5 truncate text-xs leading-5 ${result === 'correct' ? 'text-[#446b3f]' : result === 'incorrect' ? 'text-[#a53a2c]' : 'text-transparent'}`} aria-live="polite">
-                          {result === 'correct' ? <><Check className="mr-1 inline size-4" aria-hidden="true" />正解！</> : result === 'incorrect' ? <><X className="mr-1 inline size-4" aria-hidden="true" />もう一度入力してみよう。</> : '　'}
-                        </p>
-                      </div>
-                    </article>
-                  </li>
-                )
-              })}
-            </ol>
-            {/* Notices go below the card for the same reason. */}
-            {saveFailed && <p role="alert" className="mt-3 text-sm text-[#8d2923]">このブラウザーに保存できません。ページを閉じると練習は消えます。</p>}
-            {audioMessage && <p className="mt-3 text-xs text-[#675c52]" role="status">{audioMessage}</p>}
-
-          </>
-        )}
+        </div>
       </div>
-    </main>
+
+      <div className="mb-3 mt-1 flex h-1.5 overflow-hidden rounded-full bg-track lg:mb-6 lg:mt-3" role="progressbar" aria-label="Words answered" aria-valuemin={0} aria-valuemax={words.length} aria-valuenow={answeredCount} aria-valuetext={`${answeredCount} answered, ${correctCount} correct`}>
+        <div className="h-full bg-correct transition-all" style={{ width: `${(correctCount / words.length) * 100}%` }} />
+        <div className="h-full bg-gold transition-all" style={{ width: `${((answeredCount - correctCount) / words.length) * 100}%` }} />
+      </div>
+
+      <div className="word-stage">
+        <div className="word-controls">
+          {/* Always rendered at a fixed height: feedback recolors this block, so the card never moves. */}
+          <div className={`relative h-12 min-w-0 flex-1 rounded-xl border transition-colors duration-300 ${celebration ? 'border-[#e7b33b] bg-[#f8df9c]' : 'border-line bg-sand'}`}>
+            <div className={`absolute inset-0 flex flex-col items-center justify-center whitespace-nowrap tabular-nums text-muted ${celebration ? 'invisible' : ''}`}>
+              <p className="text-sm font-semibold leading-5" aria-live="polite">Card {activeIndex + 1} of {words.length}</p>
+              <p className="text-xs leading-4">
+                {run ? answeredCount : '–'} answered · <span className="font-semibold text-correct">{run ? correctCount : '–'} correct</span>
+              </p>
+            </div>
+            <p className="pointer-events-none absolute inset-0 flex items-center justify-center whitespace-nowrap text-sm font-bold text-ink" role="status">{celebration}</p>
+            {allAnswered && !celebration && (
+              <button type="button" data-finish onClick={finish} className="absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-brand text-sm font-bold leading-5 text-card hover:bg-brand-dark">
+                See result
+                <span className="text-xs font-normal leading-4">{correctCount} of {words.length} correct</span>
+              </button>
+            )}
+          </div>
+          <button type="button" onClick={() => goToSlide(activeIndex - 1)} disabled={activeIndex === 0} aria-label="Previous word" className="icon-button border border-line bg-card">
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => goToSlide(activeIndex + 1)} disabled={activeIndex === words.length - 1} aria-label="Next word" className="icon-button border border-line bg-card">
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <ol
+          ref={carouselRef}
+          onScroll={(event) => {
+            const carousel = event.currentTarget
+            if (carousel.clientWidth === 0) return
+            const nextIndex = Math.round(carousel.scrollLeft / carousel.clientWidth)
+            setActiveIndex((current) => (current === nextIndex ? current : nextIndex))
+          }}
+          aria-label="Word cards"
+          className="relative flex snap-x snap-mandatory overflow-x-auto scroll-smooth [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {words.map((word, index) => {
+            // Until the learner types again, a missed word stays marked, including after a reload.
+            const saved = run?.[word.kana]?.result
+            const isSettled = saved === 'correct' || saved === 'revealed'
+            const isMissed = incorrect[index] ?? saved === 'missed'
+            const result = isSettled ? saved : isMissed ? 'incorrect' : undefined
+            const inputId = `romaji-answer-${index}`
+            const feedbackId = `romaji-feedback-${index}`
+            const fieldTone = result === 'correct'
+              ? 'border-correct bg-[#f2f8ee]'
+              : result === 'incorrect'
+                ? 'border-missed bg-[#fff4ef]'
+                : result === 'revealed'
+                  ? 'border-gold bg-[#fff7dd]'
+                  : ''
+
+            return (
+              <li key={word.kana} className="min-w-0 flex-[0_0_100%] snap-center">
+                <article className="word-card">
+                  <figure className="relative mx-auto aspect-[4/5] w-[var(--photo)] overflow-hidden bg-sand md:w-full">
+                    {word.imageUrl ? <Image
+                      src={word.imageUrl}
+                      alt={word.meaning}
+                      fill
+                      sizes="(max-width: 448px) 100vw, 416px"
+                      loading={index < 3 ? 'eager' : 'lazy'}
+                      // The slight zoom hides dark edge lines baked into the さ photos.
+                      className="scale-[1.03] object-cover"
+                    /> : (
+                      <div data-placeholder className="word-placeholder">
+                        <span lang="ja" aria-hidden="true" style={{ fontSize: `${Math.min(30, 84 / word.kana.length)}cqw` }}>{word.kana}</span>
+                      </div>
+                    )}
+                  </figure>
+                  <div className="word-answer min-w-0 p-3 md:px-6 md:pb-4 md:pt-20">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span lang="ja" className={`min-w-0 max-w-[70%] break-all font-serif text-2xl text-ink lg:text-4xl ${/[\u30a1-\u30fa]/.test(word.kana) ? 'font-normal' : 'font-semibold'}`}>{word.kana}</span>
+                      <span data-meaning className="min-w-0 flex-1 truncate text-sm text-muted">{word.meaning}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAudioMessage(speak(word.kana) ? '' : 'This browser can’t play audio.')}
+                        aria-label={`Play ${word.kana}`}
+                        className="icon-button border border-line text-brand"
+                      >
+                        <Volume2 className="size-5" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <form
+                      className="mt-2 flex gap-2 md:mt-5"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        submit(index)
+                      }}
+                    >
+                      <label htmlFor={inputId} className="sr-only">Romaji for {word.kana}</label>
+                      <input
+                        ref={(input) => {
+                          answerInputRefs.current[index] = input
+                        }}
+                        id={inputId}
+                        type="text"
+                        value={answers[index] ?? (isSettled ? word.romaji : '')}
+                        disabled={run === null}
+                        onFocus={() => goToSlide(index)}
+                        onChange={(event) => {
+                          setAnswers((current) => ({ ...current, [index]: event.target.value }))
+                          setIncorrect((current) => ({ ...current, [index]: false }))
+                        }}
+                        onKeyDown={(event) => {
+                          // Enter that confirms an IME conversion must not submit.
+                          if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault()
+                        }}
+                        onBlur={() => checkAnswer(index)}
+                        readOnly={isSettled}
+                        aria-invalid={result === 'incorrect'}
+                        aria-describedby={feedbackId}
+                        autoCapitalize="none"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        placeholder="Type romaji"
+                        className={`field h-12 w-full min-w-0 flex-1 text-base placeholder:text-muted ${fieldTone}`}
+                      />
+                      <button type="submit" className="primary-button w-20 shrink-0 px-2">
+                        {isSettled ? 'Next' : 'Check'}
+                      </button>
+                    </form>
+                    {/* Fixed height, so showing or revealing never resizes the card. */}
+                    <div className="mt-1 flex h-11 items-center justify-between gap-2">
+                      <p id={feedbackId} className={`min-w-0 truncate text-xs leading-5 ${result === 'correct' ? 'text-correct' : result === 'revealed' ? 'text-ink' : 'text-missed'}`} aria-live="polite">
+                        {result === 'correct' && <><Check className="mr-1 inline size-4" aria-hidden="true" />Correct</>}
+                        {result === 'incorrect' && <><X className="mr-1 inline size-4" aria-hidden="true" />Not quite.</>}
+                        {result === 'revealed' && <>Answer: <strong>{word.romaji}</strong></>}
+                      </p>
+                      {saved === 'missed' && (
+                        <button type="button" data-reveal onClick={() => reveal(index)} className="inline-flex h-11 shrink-0 items-center gap-1.5 px-2 text-xs font-semibold text-brand underline underline-offset-4">
+                          <Eye className="size-4" aria-hidden="true" />Show answer
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+      {/* Below the card, so it cannot push the card down. */}
+      {audioMessage && <p className="mt-3 text-center text-xs text-muted" role="status">{audioMessage}</p>}
+    </section>
   )
 }
