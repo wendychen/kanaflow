@@ -2,18 +2,19 @@
 
 import Link from 'next/link'
 import type { DeckSummary } from '../vocabulary'
+import { PracticeRecords } from './practice-records'
+import { YearHeatmap } from './year-heatmap'
 import { allSets } from '@/lib/kana-sets'
 import {
+  activityStore,
   countStreak,
   createWordStore,
-  dateKey,
   historyStore,
   practiceDaysStore,
   useStorageReady,
 } from '@/lib/practice-storage'
 
 const KANA_COUNT = new Set(allSets.flatMap(({ kana }) => kana.map(({ character }) => character))).size
-const DAYS_SHOWN = 14
 
 export function ProgressOverview({ decks }: { decks: DeckSummary[] }) {
   const ready = useStorageReady()
@@ -32,9 +33,6 @@ export function ProgressOverview({ decks }: { decks: DeckSummary[] }) {
 
   // Dates depend on the visitor's time zone, so they are only worked out in the browser.
   const today = ready ? new Date() : null
-  const recentDays = Array.from({ length: DAYS_SHOWN }, (_, index) =>
-    today && new Date(today.getFullYear(), today.getMonth(), today.getDate() - (DAYS_SHOWN - 1 - index), 12),
-  )
 
   const stats = [
     { label: 'Day streak', value: countStreak(days), detail: `${days.length} practice days in total` },
@@ -58,20 +56,8 @@ export function ProgressOverview({ decks }: { decks: DeckSummary[] }) {
             </div>
           ))}
         </dl>
-        <section className="panel mt-3 p-4">
-          <h2 className="text-sm font-semibold">Last {DAYS_SHOWN} days</h2>
-          <ol className="mt-3 grid grid-cols-7 gap-1.5 sm:grid-cols-14">
-            {recentDays.map((date, index) => {
-              const practiced = date ? days.includes(dateKey(date)) : false
-              return (
-                <li key={index} className={`grid h-11 place-items-center rounded-lg text-xs tabular-nums ${practiced ? 'bg-correct font-bold text-card' : 'bg-sand text-muted'}`}>
-                  {date ? date.getDate() : ''}
-                  <span className="sr-only">{practiced ? ': practiced' : ': no practice'}</span>
-                </li>
-              )
-            })}
-          </ol>
-        </section>
+        {today && <YearHeatmap today={today} days={days} activity={activityStore.get()} />}
+        {ready && <PracticeRecords />}
         <Link href="/" className="primary-button mt-5 w-full sm:w-auto">Continue practice</Link>
       </div>
     </section>

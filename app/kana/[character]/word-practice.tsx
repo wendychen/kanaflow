@@ -3,9 +3,21 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Volume2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Eye, Volume2, VolumeX, X } from 'lucide-react'
 import type { VocabularyWord } from '../../vocabulary'
-import { createAttemptStore, createWordStore, recordPracticeDay, useStored } from '@/lib/practice-storage'
+import { QuizResult } from './quiz-result'
+import {
+  addRecord,
+  createAttemptStore,
+  createQuizStore,
+  createWordStore,
+  preferencesStore,
+  recordPracticeDay,
+  useStored,
+  type QuizAnswer,
+  type WordsRecord,
+} from '@/lib/practice-storage'
+import { currentAnswers, quizScore, summarizeQuiz } from '@/lib/quiz'
 import { normalizeRomaji } from '@/lib/romaji'
 import { speak } from '@/lib/speech'
 import { useAutoplay } from '@/lib/use-autoplay'
@@ -34,10 +46,19 @@ function EmptyDeck({ character, availableKana }: Omit<WordPracticeProps, 'words'
 
 export default function WordPractice({ character, words, availableKana }: WordPracticeProps) {
   if (words.length === 0) return <EmptyDeck character={character} availableKana={availableKana} />
-  return <WordDeck character={character} words={words} />
+  return <DeckSession key={character} character={character} words={words} />
 }
 
-function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>) {
+/** The quiz, then its result. WordDeck remounts for each run, so typing and scroll position reset too. */
+function DeckSession({ character, words }: Omit<WordPracticeProps, 'availableKana'>) {
+  const [result, setResult] = useState<WordsRecord | null>(null)
+  if (result) return <QuizResult result={result} onRestart={() => setResult(null)} />
+  return <WordDeck character={character} words={words} onFinish={setResult} />
+}
+
+type WordDeckProps = Omit<WordPracticeProps, 'availableKana'> & { onFinish: (result: WordsRecord) => void }
+
+function WordDeck({ character, words, onFinish }: WordDeckProps) {
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [incorrect, setIncorrect] = useState<Record<number, boolean>>({})
   const wordStore = useMemo(() => createWordStore(character), [character])
@@ -51,52 +72,98 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
   const carouselRef = useRef<HTMLOListElement | null>(null)
   const celebrationTimer = useRef<number | undefined>(undefined)
 
-  const correctCount = words.filter(({ kana }) => learnedWords?.includes(kana)).length
-  // Progress counts answers, right or wrong. Solved words count too, as they predate the attempt store.
-  const answeredCount = words.filter(({ kana }) => attemptedWords?.includes(kana) || learnedWords?.includes(kana)).length
+  const quizStore = useMemo(() => createQuizStore(character), [character])
+  const quiz = useStored(quizStore)
+  const run = quiz && learnedWords && attemptedWords ? currentAnswers(quiz, learnedWords, attemptedWords) : null
+  const { answered: answeredCount, correct: correctCount } = quizScore(words, run ?? {})
+  const allAnswered = run !== null && answeredCount === words.length
 
   useEffect(() => () => {
     window.clearTimeout(celebrationTimer.current)
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   }, [])
 
-  /** Returns whether the word is solved. Reads the store directly because Enter, blur and click can fire before a re-render. */
+  // These read the stores directly, because Enter, blur and click can fire before a re-render.
+  const readRun = () => currentAnswers(quizStore.get(), wordStore.get(), attemptStore.get())
+
+  const celebrate = (message: string) => {
+    setCelebration(message)
+    window.clearTimeout(celebrationTimer.current)
+    celebrationTimer.current = window.setTimeout(() => setCelebration(''), 1800)
+  }
+
+  const finish = () => {
+    const current = readRun()
+    // Also guards against a second tab that already finished this run.
+    if (quizScore(words, current).answered < words.length) return
+    const record = addRecord(summarizeQuiz(character, words, current)) as WordsRecord
+    recordPracticeDay(0)
+    quizStore.update(() => ({ started: true, answers: {} }))
+    onFinish(record)
+  }
+
+  const saveAnswer = (kana: string, answer: QuizAnswer) => {
+    const next = { ...readRun(), [kana]: answer }
+    quizStore.update(() => ({ started: true, answers: next }))
+    // With nothing left to retry, the result opens by itself.
+    if (quizScore(words, next).resolved === words.length) finish()
+  }
+
+  /** Returns whether the card is settled: correct or revealed. */
   const checkAnswer = (index: number) => {
     const word = words[index]
     if (!word) return false
-    if (wordStore.get().includes(word.kana)) return true
+    const current = readRun()
+    const previous = current[word.kana]
+    if (previous && previous.result !== 'missed') return true
     const answer = normalizeRomaji(answers[index] ?? '')
     if (!answer) return false
 
     const acceptedAnswers = [word.romaji, ...(word.alternatives ?? [])]
     const isCorrect = acceptedAnswers.some((acceptedAnswer) => normalizeRomaji(acceptedAnswer) === answer)
-    setIncorrect((current) => ({ ...current, [index]: !isCorrect }))
-    const isFirstAttempt = !attemptStore.get().includes(word.kana)
-    if (isFirstAttempt) attemptStore.update((attempted) => [...attempted, word.kana])
-
-    let message = ''
+    setIncorrect((latest) => ({ ...latest, [index]: !isCorrect }))
     if (isCorrect) {
-      wordStore.update((learned) => [...learned, word.kana])
+      if (!wordStore.get().includes(word.kana)) wordStore.update((learned) => [...learned, word.kana])
       recordPracticeDay()
-      message = 'Correct!'
+      celebrate('Correct!')
+    } else if (!previous && quizScore(words, current).answered === words.length - 1) {
+      celebrate(`All ${words.length} answered!`)
     }
-    const solved = wordStore.get()
-    const attempted = attemptStore.get()
-    if (isCorrect && words.every(({ kana }) => solved.includes(kana))) message = `All ${words.length} correct!`
-    else if (isFirstAttempt && words.every(({ kana }) => attempted.includes(kana) || solved.includes(kana))) message = `All ${words.length} answered!`
-    if (message) {
-      setCelebration(message)
-      window.clearTimeout(celebrationTimer.current)
-      celebrationTimer.current = window.setTimeout(() => setCelebration(''), 1800)
+    if (isCorrect || !previous) {
+      saveAnswer(word.kana, { result: isCorrect ? 'correct' : 'missed', firstTry: isCorrect && !previous })
     }
     return isCorrect
   }
 
-  useAutoplay(words[activeIndex].kana, activeIndex, carouselRef)
+  const reveal = (index: number) => {
+    const word = words[index]
+    setAnswers((current) => ({ ...current, [index]: word.romaji }))
+    saveAnswer(word.kana, { result: 'revealed', firstTry: false })
+    speak(word.kana)
+    answerInputRefs.current[index]?.focus({ preventScroll: true })
+  }
+
+  const preferences = useStored(preferencesStore)
+  const autoplay = preferences !== null && !preferences.muted
+  useAutoplay(words[activeIndex].kana, activeIndex, autoplay, carouselRef)
+
+  const toggleAutoplay = () => {
+    if (autoplay && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+    preferencesStore.update((current) => ({ ...current, muted: !current.muted }))
+  }
 
   const submit = (index: number) => {
+    let target = index
+    if (checkAnswer(index)) {
+      target = index + 1
+      // After the last card, go back to the first one still open.
+      if (target >= words.length) {
+        const latest = readRun()
+        const open = words.findIndex(({ kana }) => !latest[kana] || latest[kana].result === 'missed')
+        target = open >= 0 ? open : index
+      }
+    }
     // preventScroll keeps the page still. The carousel handles the sideways move.
-    const target = checkAnswer(index) ? index + 1 : index
     answerInputRefs.current[target]?.focus({ preventScroll: true })
   }
 
@@ -114,9 +181,23 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
         <h1 className="page-title">
           Words with <span lang="ja" className="font-normal">{character}</span>
         </h1>
-        <Link href="/words" className="inline-flex min-h-11 items-center text-sm font-semibold text-brand underline underline-offset-4">
-          All decks
-        </Link>
+        <div className="flex shrink-0 items-center gap-3">
+          <button
+            type="button"
+            data-autoplay
+            disabled={preferences === null}
+            aria-pressed={autoplay}
+            onClick={toggleAutoplay}
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${autoplay ? 'border-brand bg-card text-brand' : 'border-line bg-sand text-muted'}`}
+          >
+            {autoplay ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}
+            Autoplay
+          </button>
+          {/* Phones already have the Words tab. */}
+          <Link href="/words" className="hidden min-h-11 items-center text-sm font-semibold text-brand underline underline-offset-4 sm:inline-flex">
+            All decks
+          </Link>
+        </div>
       </div>
 
       <div className="mb-3 mt-1 flex h-1.5 overflow-hidden rounded-full bg-track lg:mb-6 lg:mt-3" role="progressbar" aria-label="Words answered" aria-valuemin={0} aria-valuemax={words.length} aria-valuenow={answeredCount} aria-valuetext={`${answeredCount} answered, ${correctCount} correct`}>
@@ -131,10 +212,16 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
             <div className={`absolute inset-0 flex flex-col items-center justify-center whitespace-nowrap tabular-nums text-muted ${celebration ? 'invisible' : ''}`}>
               <p className="text-sm font-semibold leading-5" aria-live="polite">Card {activeIndex + 1} of {words.length}</p>
               <p className="text-xs leading-4">
-                {learnedWords ? answeredCount : '–'} answered · <span className="font-semibold text-correct">{learnedWords ? correctCount : '–'} correct</span>
+                {run ? answeredCount : '–'} answered · <span className="font-semibold text-correct">{run ? correctCount : '–'} correct</span>
               </p>
             </div>
-            <p className="absolute inset-0 flex items-center justify-center whitespace-nowrap text-sm font-bold text-ink" role="status">{celebration}</p>
+            <p className="pointer-events-none absolute inset-0 flex items-center justify-center whitespace-nowrap text-sm font-bold text-ink" role="status">{celebration}</p>
+            {allAnswered && !celebration && (
+              <button type="button" data-finish onClick={finish} className="absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-brand text-sm font-bold leading-5 text-card hover:bg-brand-dark">
+                See result
+                <span className="text-xs font-normal leading-4">{correctCount} of {words.length} correct</span>
+              </button>
+            )}
           </div>
           <button type="button" onClick={() => goToSlide(activeIndex - 1)} disabled={activeIndex === 0} aria-label="Previous word" className="icon-button border border-line bg-card">
             <ArrowLeft className="size-4" aria-hidden="true" />
@@ -157,15 +244,19 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
         >
           {words.map((word, index) => {
             // Until the learner types again, a missed word stays marked, including after a reload.
-            const isMissed = incorrect[index] ?? attemptedWords?.includes(word.kana)
-            const result = learnedWords?.includes(word.kana) ? 'correct' : isMissed ? 'incorrect' : undefined
+            const saved = run?.[word.kana]?.result
+            const isSettled = saved === 'correct' || saved === 'revealed'
+            const isMissed = incorrect[index] ?? saved === 'missed'
+            const result = isSettled ? saved : isMissed ? 'incorrect' : undefined
             const inputId = `romaji-answer-${index}`
             const feedbackId = `romaji-feedback-${index}`
             const fieldTone = result === 'correct'
               ? 'border-correct bg-[#f2f8ee]'
               : result === 'incorrect'
                 ? 'border-missed bg-[#fff4ef]'
-                : ''
+                : result === 'revealed'
+                  ? 'border-gold bg-[#fff7dd]'
+                  : ''
 
             return (
               <li key={word.kana} className="min-w-0 flex-[0_0_100%] snap-center">
@@ -212,8 +303,8 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
                         }}
                         id={inputId}
                         type="text"
-                        value={answers[index] ?? (result === 'correct' ? word.romaji : '')}
-                        disabled={learnedWords === null}
+                        value={answers[index] ?? (isSettled ? word.romaji : '')}
+                        disabled={run === null}
                         onFocus={() => goToSlide(index)}
                         onChange={(event) => {
                           setAnswers((current) => ({ ...current, [index]: event.target.value }))
@@ -224,7 +315,7 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
                           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault()
                         }}
                         onBlur={() => checkAnswer(index)}
-                        readOnly={result === 'correct'}
+                        readOnly={isSettled}
                         aria-invalid={result === 'incorrect'}
                         aria-describedby={feedbackId}
                         autoCapitalize="none"
@@ -235,13 +326,22 @@ function WordDeck({ character, words }: Omit<WordPracticeProps, 'availableKana'>
                         className={`field h-12 w-full min-w-0 flex-1 text-base placeholder:text-muted ${fieldTone}`}
                       />
                       <button type="submit" className="primary-button w-20 shrink-0 px-2">
-                        {result === 'correct' ? 'Next' : 'Check'}
+                        {isSettled ? 'Next' : 'Check'}
                       </button>
                     </form>
-                    <p id={feedbackId} className={`mt-1 h-5 truncate text-xs leading-5 ${result === 'correct' ? 'text-correct' : 'text-missed'}`} aria-live="polite">
-                      {result === 'correct' && <><Check className="mr-1 inline size-4" aria-hidden="true" />Correct</>}
-                      {result === 'incorrect' && <><X className="mr-1 inline size-4" aria-hidden="true" />Not quite. Try again.</>}
-                    </p>
+                    {/* Fixed height, so showing or revealing never resizes the card. */}
+                    <div className="mt-1 flex h-11 items-center justify-between gap-2">
+                      <p id={feedbackId} className={`min-w-0 truncate text-xs leading-5 ${result === 'correct' ? 'text-correct' : result === 'revealed' ? 'text-ink' : 'text-missed'}`} aria-live="polite">
+                        {result === 'correct' && <><Check className="mr-1 inline size-4" aria-hidden="true" />Correct</>}
+                        {result === 'incorrect' && <><X className="mr-1 inline size-4" aria-hidden="true" />Not quite.</>}
+                        {result === 'revealed' && <>Answer: <strong>{word.romaji}</strong></>}
+                      </p>
+                      {saved === 'missed' && (
+                        <button type="button" data-reveal onClick={() => reveal(index)} className="inline-flex h-11 shrink-0 items-center gap-1.5 px-2 text-xs font-semibold text-brand underline underline-offset-4">
+                          <Eye className="size-4" aria-hidden="true" />Show answer
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               </li>

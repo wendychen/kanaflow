@@ -14,7 +14,7 @@ import {
 } from '../kana-data'
 import { ScriptToggle } from '@/components/script-toggle'
 import { findSetFor, readingOf } from '@/lib/kana-sets'
-import { emptySession, createSessionStore, historyStore, MASTERY_RECALLS, preferencesStore, useStored } from '@/lib/practice-storage'
+import { emptySession, createSessionStore, historyStore, preferencesStore, useStored } from '@/lib/practice-storage'
 import { speak } from '@/lib/speech'
 
 type Deck = { character: string; words: string[] }
@@ -42,18 +42,14 @@ export default function KanaChart({ decks }: { decks: Deck[] }) {
   const history = useStored(historyStore)
 
   const deckFor = (character: string) => decks.find((deck) => deck.character === character)
-  const toneFor = (character: string) => {
-    const progress = history?.[character]
-    if (!progress) return ''
-    return progress.recalled >= MASTERY_RECALLS ? 'bg-[#e3eedc]' : 'bg-[#f8ecc9]'
-  }
+  const toneFor = (character: string) => (history?.[character]?.writes ? 'bg-[#f8ecc9]' : '')
   const deck = selected ? deckFor(selected.character) : undefined
   const progress = selected ? history?.[selected.character] : undefined
 
   const openInPractice = (character: string) => {
     const set = findSetFor(character)
     if (!set) return
-    preferencesStore.update(() => ({ script: set.script, group: set.id }))
+    preferencesStore.update((current) => ({ ...current, script: set.script, group: set.id }))
     createSessionStore(set.id).update((session) => (session.step === 'finished' ? emptySession() : session))
   }
 
@@ -66,8 +62,7 @@ export default function KanaChart({ decks }: { decks: Deck[] }) {
         </div>
         <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
           <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-brand" />Has words</span>
-          <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-[#f8ecc9]" />Learning</span>
-          <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-[#e3eedc]" />Mastered</span>
+          <span className="flex items-center gap-1.5"><span className="size-3 rounded border border-line bg-[#f8ecc9]" />Practiced</span>
         </p>
 
         {sectionsFor(script).map(({ title, headers, rowNames, rows }) => (

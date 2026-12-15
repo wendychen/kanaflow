@@ -8,6 +8,7 @@ import { WritingBox, type Help } from './writing-box'
 import { ScriptToggle } from '@/components/script-toggle'
 import { kanaSets } from '@/lib/kana-sets'
 import {
+  addRecord,
   createSessionStore,
   EMPTY_BOX,
   emptySession,
@@ -89,7 +90,7 @@ export function PracticeSession({ deckKana }: { deckKana: string[] }) {
       }
       return next
     })
-    recordPracticeDay()
+    recordPracticeDay(unrecorded.length)
     shouldFocus.current = true
     sessionStore.update((latest) => ({ ...latest, step: 'review', recorded: [...latest.recorded, ...unrecorded] }))
   }
@@ -101,6 +102,12 @@ export function PracticeSession({ deckKana }: { deckKana: string[] }) {
   }
 
   const continueSession = () => {
+    const current = sessionStore.get()
+    if (current.step !== 'review') return
+    if (current.round === ROUNDS - 1) {
+      const name = `${script === 'hiragana' ? 'Hiragana' : 'Katakana'}, ${set.label}`
+      addRecord({ kind: 'writing', name, total: set.kana.length * ROUNDS })
+    }
     shouldFocus.current = true
     sessionStore.update((current) =>
       current.round === ROUNDS - 1
@@ -136,7 +143,7 @@ export function PracticeSession({ deckKana }: { deckKana: string[] }) {
           onChange={(next) => {
             // Stay on the same row when switching script.
             const group = kanaSets[next][setIndex] ?? kanaSets[next][0]
-            preferencesStore.update(() => ({ script: next, group: group.id }))
+            preferencesStore.update((current) => ({ ...current, script: next, group: group.id }))
           }}
         />
         <select aria-label="Practice set" disabled={!ready} value={set.id} onChange={(event) => openSet(event.target.value)} className="field min-w-0 max-w-60 flex-1 text-sm font-semibold">

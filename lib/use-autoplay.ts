@@ -5,8 +5,9 @@ import { speak } from './speech'
 const SETTLE_MS = 350
 
 /** Says `word` once its card has settled and its photo is showing. */
-export function useAutoplay(word: string, index: number, listRef: RefObject<HTMLOListElement | null>) {
+export function useAutoplay(word: string, index: number, enabled: boolean, listRef: RefObject<HTMLOListElement | null>) {
   useEffect(() => {
+    if (!enabled) return
     let cancelled = false
     const cleanups: (() => void)[] = []
 
@@ -14,7 +15,9 @@ export function useAutoplay(word: string, index: number, listRef: RefObject<HTML
       if (cancelled) return
       // Browsers block speech until the first tap or key press on the site, so wait for one.
       if (navigator.userActivation?.hasBeenActive === false) {
-        const onGesture = () => {
+        const onGesture = (event: Event) => {
+          // The tap that mutes must not play the word first.
+          if (event.target instanceof Element && event.target.closest('[data-autoplay]')) return
           stopWaiting()
           if (!cancelled) speak(word)
         }
@@ -50,5 +53,5 @@ export function useAutoplay(word: string, index: number, listRef: RefObject<HTML
       window.clearTimeout(timer)
       cleanups.forEach((cleanup) => cleanup())
     }
-  }, [word, index, listRef])
+  }, [word, index, enabled, listRef])
 }

@@ -261,10 +261,15 @@
     }
   }
 
+  /* ---------- Progress ---------- */
+  .heatmap {
+    @apply w-full table-fixed border-separate border-spacing-[2px];
+  }
+
   /* ---------- Words ---------- */
-  /* Phones: 4:5 photo above the answer. 22.5rem is everything that is not the photo. */
+  /* Phones: 4:5 photo above the answer. 24rem is everything that is not the photo. */
   .word-stage {
-    --photo: min(100%, 26rem, max(14rem, (100svh - 22.5rem) * 0.8));
+    --photo: min(100%, 26rem, max(14rem, (100svh - 24rem) * 0.8));
     @apply relative mx-auto;
     width: var(--photo);
   }
