@@ -18,7 +18,6 @@ const notoSerifJP = Noto_Serif_JP({
 export const metadata: Metadata = {
   title: 'ことばの森 — 五十音の練習',
   description: 'ひらがなとカタカナを、毎日少しずつ練習しよう。',
-  generator: 'v0.app',
   icons: {
     icon: [
       {

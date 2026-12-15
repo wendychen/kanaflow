@@ -1,8 +1,19 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpen, Check, Flame, RotateCcw, Sparkles, Volume2, VolumeX, X } from 'lucide-react'
+import { encodeStroke, decodeStroke, INK_SIZE, paintStroke, type Point } from '@/lib/ink'
+import {
+  countStreak,
+  createSetStore,
+  practiceDaysStore,
+  preferencesStore,
+  recordPracticeDay,
+  useSaveFailed,
+  useStored,
+  type CellProgress,
+} from '@/lib/practice-storage'
 
 type Kana = [character: string, reading: string]
 type KanaGroup = { label: string; kana: Kana[] }
@@ -96,107 +107,169 @@ function speak(text: string) {
   }
 }
 
-function WritingCell({ kana, done, onDone, onClear }: { kana: Kana; done: boolean; onDone: () => void; onClear: () => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const drawing = useRef(false)
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const context = canvas?.getContext('2d')
-    if (!canvas || !context) return
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    context.lineWidth = 4
-    context.lineCap = 'round'
-    context.lineJoin = 'round'
-    context.strokeStyle = '#be3a2e'
-  }, [kana, done])
-
-  const point = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current
-    if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
-    return { x: (event.clientX - rect.left) * (canvas.width / rect.width), y: (event.clientY - rect.top) * (canvas.height / rect.height) }
-  }
-  const start = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const context = canvasRef.current?.getContext('2d')
-    const position = point(event)
-    if (!context || !position || done) return
-    drawing.current = true
-    context.beginPath()
-    context.moveTo(position.x, position.y)
-    canvasRef.current?.setPointerCapture(event.pointerId)
-  }
-  const draw = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current) return
-    const context = canvasRef.current?.getContext('2d')
-    const position = point(event)
-    if (!context || !position) return
-    context.lineTo(position.x, position.y)
-    context.stroke()
-  }
-  return <article className={`relative rounded-xl border p-2 transition-colors ${done ? 'border-[#c9aa62] bg-[#fff7dd]' : 'border-[#e5d8c5] bg-[#fffaf0]'}`}>
-    <div className="flex items-center justify-between px-1"><span className="font-serif text-lg text-[#332d28]">{kana[0]}</span><span className="font-mono text-[9px] text-[#a0866c]">{kana[1]}</span></div>
-    <div className="relative mt-1 aspect-square overflow-hidden rounded-lg border border-dashed border-[#ddcdb7] bg-[#fcf7ed]" style={{ backgroundImage: 'linear-gradient(#eadfce 1px, transparent 1px), linear-gradient(90deg, #eadfce 1px, transparent 1px)', backgroundSize: '50% 50%' }}>
-      <div className="pointer-events-none absolute inset-0 grid place-items-center font-serif text-[62px] leading-none text-[#be3a2e]/[0.10]">{kana[0]}</div>
-      <canvas ref={canvasRef} width={160} height={160} className="relative size-full touch-none" onPointerDown={start} onPointerMove={draw} onPointerUp={() => { drawing.current = false }} onPointerCancel={() => { drawing.current = false }} aria-label={`${kana[0]}を書く`} />
-      {done && <div className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-[#c9aa62] text-white"><Check className="size-3" /></div>}
-    </div>
-    <div className="mt-1 flex gap-1"><button onClick={onClear} className="grid size-7 place-items-center rounded-md text-[#a0866c] hover:bg-[#f5eadb]" aria-label={`${kana[0]}を書き直す`}><RotateCcw className="size-3" /></button><button onClick={onDone} className="flex h-7 flex-1 items-center justify-center rounded-md bg-[#be3a2e] text-[10px] font-bold text-[#fff8e8]">{done ? 'できた' : '完了'}</button></div>
-  </article>
+type WritingCellProps = {
+  index: number
+  kana: Kana
+  progress?: CellProgress
+  onStroke: (index: number, stroke: string) => void
+  onDone: (index: number, character: string) => void
+  onClear: (index: number) => void
 }
 
+const WritingCell = memo(function WritingCell({ index, kana, progress, onStroke, onDone, onClear }: WritingCellProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const hasPainted = useRef(false)
+  const activeStroke = useRef<{ pointerId: number; points: Point[] } | null>(null)
+  const ink = progress?.ink
+  const done = progress?.done ?? false
+  const canComplete = !done && Boolean(ink?.length)
+
+  // The canvas mirrors saved ink. Completion does not change `ink`, so it cannot erase the writing.
+  useEffect(() => {
+    // Untouched cells skip getContext: allocating 100 bitmaps on load blocks the main thread.
+    if (!ink?.length && !hasPainted.current) return
+    const context = canvasRef.current?.getContext('2d')
+    if (!context) return
+    hasPainted.current = true
+    context.clearRect(0, 0, INK_SIZE, INK_SIZE)
+    ink?.forEach((stroke) => paintStroke(context, decodeStroke(stroke)))
+  }, [ink])
+
+  const point = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const scale = (value: number, size: number) => Math.round(Math.min(INK_SIZE, Math.max(0, value * (INK_SIZE / size))))
+    return { x: scale(event.clientX - rect.left, rect.width), y: scale(event.clientY - rect.top, rect.height) }
+  }
+  const start = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (done || activeStroke.current || event.button !== 0) return
+    const context = event.currentTarget.getContext('2d')
+    if (!context) return
+    hasPainted.current = true
+    const position = point(event)
+    activeStroke.current = { pointerId: event.pointerId, points: [position] }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    paintStroke(context, [position])
+  }
+  const draw = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = activeStroke.current
+    const context = event.currentTarget.getContext('2d')
+    if (!context || stroke?.pointerId !== event.pointerId) return
+    const position = point(event)
+    const previous = stroke.points[stroke.points.length - 1]
+    if (Math.hypot(position.x - previous.x, position.y - previous.y) < 2) return
+    stroke.points.push(position)
+    paintStroke(context, [previous, position])
+  }
+  const end = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = activeStroke.current
+    if (stroke?.pointerId !== event.pointerId) return
+    activeStroke.current = null
+    onStroke(index, encodeStroke(stroke.points))
+  }
+  // Keyboard and switch users cannot draw, so Enter or Space on the pad counts as practice.
+  const completeWithKeyboard = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    if (!done && !event.repeat) onDone(index, kana[0])
+  }
+  return <article className={`relative rounded-xl border p-2 transition-colors ${done ? 'border-[#c9aa62] bg-[#fff7dd]' : 'border-[#e5d8c5] bg-[#fffaf0]'}`}>
+    <div className="flex items-center justify-between px-1"><span className="font-serif text-lg text-[#332d28]">{kana[0]}</span><span className="font-mono text-[9px] text-[#675c52]">{kana[1]}</span></div>
+    <div className="relative mt-1 aspect-square overflow-hidden rounded-lg border border-dashed border-[#ddcdb7] bg-[#fcf7ed]" style={{ backgroundImage: 'linear-gradient(#eadfce 1px, transparent 1px), linear-gradient(90deg, #eadfce 1px, transparent 1px)', backgroundSize: '50% 50%' }}>
+      <div className="pointer-events-none absolute inset-0 grid place-items-center font-serif text-[62px] leading-none text-[#be3a2e]/[0.10]">{kana[0]}</div>
+      <canvas ref={canvasRef} width={INK_SIZE} height={INK_SIZE} className="relative size-full touch-none focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-[#be3a2e]" onPointerDown={start} onPointerMove={draw} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onKeyDown={completeWithKeyboard} tabIndex={0} role="button" aria-disabled={done} aria-label={`${kana[0]}を書く。キーボードでは Enter で完了`} />
+      {done && <div className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-[#c9aa62] text-[#332d28]"><Check className="size-3" /></div>}
+    </div>
+    <div className="mt-1 flex gap-1"><button onClick={() => onClear(index)} className="grid size-11 shrink-0 place-items-center rounded-md text-[#675c52] hover:bg-[#f5eadb]" aria-label={`${kana[0]}を書き直す`}><RotateCcw className="size-3" /></button><button onClick={() => onDone(index, kana[0])} disabled={!canComplete} className={`flex h-11 min-w-0 flex-1 items-center justify-center rounded-md text-xs font-bold ${canComplete ? 'bg-[#be3a2e] text-[#fff8e8]' : 'bg-[#efe4d2] text-[#675c52]'}`}>{done ? 'できた' : '完了'}</button></div>
+  </article>
+})
+
 export default function Page() {
-  const [script, setScript] = useState<'ひらがな' | 'カタカナ'>('ひらがな')
-  const [groupIndex, setGroupIndex] = useState(0)
-  const [practiceRound, setPracticeRound] = useState(0)
-  const [isMuted, setIsMuted] = useState(false)
-  const [showWin, setShowWin] = useState(false)
-  const [streak, setStreak] = useState(3)
-  const [completed, setCompleted] = useState<Set<number>>(new Set())
+  const preferences = useStored(preferencesStore)
+  const script = preferences?.script ?? 'ひらがな'
+  const isMuted = preferences?.muted ?? false
   const groups = script === 'ひらがな' ? hiraganaGroups : katakanaGroups
-  const practiceGroup = groups[groupIndex] ?? groups[0]!
+  const groupIndex = Math.max(0, groups.findIndex(({ kana }) => kana[0][0] === preferences?.group))
+  const practiceGroup = groups[groupIndex]
   const practiceSet = practiceGroup.kana
+  const setId = practiceSet[0][0]
+  const setStore = useMemo(() => createSetStore(setId), [setId])
+  const progress = useStored(setStore)
+  const practiceDays = useStored(practiceDaysStore)
+  const saveFailed = useSaveFailed()
+  const ready = preferences !== null && progress !== null
+  const practiceRound = progress?.round ?? 0
+  const [showWin, setShowWin] = useState(false)
+  const winTimer = useRef<number | undefined>(undefined)
   const allKanaCount = new Set(groups.flatMap(({ kana }) => kana.map(([character]) => character))).size
-  const sequenceSeed = (script === 'ひらがな' ? 1 : 2) * 1_000_000 + groupIndex * 1_000 + practiceRound
+  const sequenceSeed = setId.charCodeAt(0) * 1_000 + practiceRound
   const sequence = useMemo(
     () => createPracticeSequence(practiceSet.length, 100, sequenceSeed),
     [practiceSet.length, sequenceSeed],
   )
-  const completedCount = completed.size
+  const completedCount = Object.values(progress?.cells ?? {}).filter(({ done }) => done).length
 
-  const markComplete = (index: number) => {
-    if (completed.has(index)) return
-    setCompleted((current) => new Set(current).add(index))
-    setStreak((value) => value + 1)
+  useEffect(() => () => window.clearTimeout(winTimer.current), [])
+
+  const addStroke = useCallback((index: number, stroke: string) => {
+    setStore.update(({ round, cells }) => ({
+      round,
+      cells: { ...cells, [index]: { done: cells[index]?.done ?? false, ink: [...(cells[index]?.ink ?? []), stroke] } },
+    }))
+  }, [setStore])
+
+  const markComplete = useCallback((index: number, character: string) => {
+    if (setStore.get().cells[index]?.done) return
+    setStore.update(({ round, cells }) => ({
+      round,
+      cells: { ...cells, [index]: { ink: cells[index]?.ink ?? [], done: true } },
+    }))
+    recordPracticeDay()
+    if (!preferencesStore.get().muted) speak(character)
     setShowWin(true)
-    window.setTimeout(() => setShowWin(false), 1800)
-  }
+    window.clearTimeout(winTimer.current)
+    winTimer.current = window.setTimeout(() => setShowWin(false), 1800)
+  }, [setStore])
+
+  const clearCell = useCallback((index: number) => {
+    setStore.update(({ round, cells }) => {
+      const next = { ...cells }
+      delete next[index]
+      return { round, cells: next }
+    })
+  }, [setStore])
 
   const reset = () => {
-    setCompleted(new Set())
-    setPracticeRound((current) => current + 1)
+    const hasWork = Object.keys(setStore.get().cells).length > 0
+    if (hasWork && !window.confirm('このセットの練習を全部消しますか？')) return
+    setStore.update(({ round }) => ({ round: round + 1, cells: {} }))
+    setShowWin(false)
+  }
+
+  const selectSet = (nextScript: typeof script, group: string) => {
+    preferencesStore.update((current) => ({ ...current, script: nextScript, group }))
+    setShowWin(false)
   }
 
   return <main className="min-h-screen overflow-x-hidden bg-[#f7f1e5] text-[#2f2b27]">
     <div className="mx-auto flex min-h-screen w-full max-w-[720px] flex-col px-4 pb-8 pt-5 sm:px-7">
-      <header className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="relative grid size-11 place-items-center rounded-[15px] bg-[#be3a2e] text-2xl text-[#fff8e8] shadow-[0_5px_0_#8d2923]">あ<span className="absolute -right-1 -top-1 size-2 rounded-full bg-[#e7b33b]" /></div><div><p className="font-serif text-[19px] font-semibold tracking-tight">ことばの森</p><p className="text-[11px] tracking-[0.18em] text-[#887b70]">かなの練習</p></div></div><div className="flex items-center gap-2 rounded-full border border-[#dfd2bf] bg-[#fffaf0]/75 px-3 py-2 text-sm font-semibold"><Flame className="size-4 fill-[#d98c3f] text-[#d98c3f]" /> {streak}日</div></header>
-      <section className="mt-8"><div className="flex items-end justify-between gap-4"><div><p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#be3a2e]">今日の練習</p><h1 className="font-serif text-[31px] font-semibold leading-tight">{practiceSet.length}文字を、100回<br />なぞってみよう</h1></div><div className="pb-1 text-right"><p className="text-2xl font-semibold">{completedCount}<span className="text-sm text-[#9c8d80]"> / 100</span></p><p className="text-[11px] text-[#887b70]">できたマス</p></div></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-[#e7dac8]"><div className="h-full rounded-full bg-[#be3a2e] transition-all" style={{ width: `${completedCount}%` }} /></div><p className="mt-2 text-xs text-[#887b70]">{practiceSet.map(([character]) => character).join(' ・ ')} の順番をランダムに練習中</p></section>
-      <div className="mt-4 flex justify-end"><Link href="/gojuon" className="inline-flex items-center gap-2 rounded-full border border-[#e5d8c5] bg-[#fffaf0] px-3 py-2 text-xs font-semibold text-[#be3a2e] transition hover:bg-[#f5eadb] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]"><BookOpen className="size-4" aria-hidden="true" />五十音表を見る</Link></div>
-      <div className="mt-6 grid grid-cols-2 rounded-xl bg-[#e9dfcf] p-1.5" role="tablist" aria-label="文字の種類">{(['ひらがな', 'カタカナ'] as const).map((item) => <button key={item} role="tab" aria-selected={script === item} onClick={() => { setScript(item); setGroupIndex(0); setCompleted(new Set()); setShowWin(false) }} className={`rounded-lg py-2.5 text-sm font-semibold transition-all ${script === item ? 'bg-[#fffaf0] text-[#be3a2e] shadow-sm' : 'text-[#897b6d]'}`}>{item}</button>)}</div>
+      <header className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="relative grid size-11 place-items-center rounded-[15px] bg-[#be3a2e] text-2xl text-[#fff8e8] shadow-[0_5px_0_#8d2923]">あ<span className="absolute -right-1 -top-1 size-2 rounded-full bg-[#e7b33b]" /></div><div><p className="font-serif text-[19px] font-semibold tracking-tight">ことばの森</p><p className="text-[11px] tracking-[0.18em] text-[#675c52]">かなの練習</p></div></div><div className="flex items-center gap-2 rounded-full border border-[#dfd2bf] bg-[#fffaf0]/75 px-3 py-2 text-sm font-semibold"><Flame className="size-4 fill-[#d98c3f] text-[#d98c3f]" /> {practiceDays ? countStreak(practiceDays) : '–'}日</div></header>
+      <section className="mt-8"><div className="flex items-end justify-between gap-4"><div><p className="mb-1 text-xs font-semibold tracking-[0.15em] text-[#be3a2e]">今日の練習</p><h1 className="font-serif text-[31px] font-semibold leading-tight">{practiceSet.length}文字を、100回<br />なぞってみよう</h1></div><div className="pb-1 text-right"><p className="text-2xl font-semibold">{ready ? completedCount : '–'}<span className="text-sm text-[#675c52]"> / 100</span></p><p className="text-[11px] text-[#675c52]">できたマス</p></div></div><div className="mt-5 h-2 overflow-hidden rounded-full bg-[#e7dac8]" role="progressbar" aria-label="できたマス" aria-valuemin={0} aria-valuemax={100} aria-valuenow={completedCount}><div className="h-full rounded-full bg-[#be3a2e] transition-all" style={{ width: `${completedCount}%` }} /></div><p className="mt-2 text-xs text-[#675c52]">{practiceSet.map(([character]) => character).join(' ・ ')} の順番をランダムに練習中</p></section>
+      <div className="mt-4 flex justify-end"><Link href="/gojuon" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#e5d8c5] bg-[#fffaf0] px-3 py-2 text-xs font-semibold text-[#be3a2e] transition hover:bg-[#f5eadb] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]"><BookOpen className="size-4" aria-hidden="true" />五十音表を見る</Link></div>
+      <div className="mt-6 grid grid-cols-2 rounded-xl bg-[#e9dfcf] p-1.5" role="group" aria-label="文字の種類">{(['ひらがな', 'カタカナ'] as const).map((item) => <button key={item} aria-pressed={script === item} disabled={!ready} onClick={() => { if (item !== script) selectSet(item, '') }} className={`min-h-11 rounded-lg py-2.5 text-sm font-semibold transition-all ${script === item ? 'bg-[#fffaf0] text-[#be3a2e] shadow-sm' : 'text-[#675c52]'}`}>{item}</button>)}</div>
+      {saveFailed && <p role="alert" className="mt-4 rounded-xl border border-[#be3a2e] bg-[#fff4ef] p-3 text-sm text-[#8d2923]">このブラウザーに保存できません。ページを閉じると練習は消えます。</p>}
       <section className="mt-4 rounded-2xl border border-[#e8dac5] bg-[#efe4d2]/70 p-3">
         <div className="mb-2 flex items-center justify-between gap-3">
           <label htmlFor="kana-group" className="text-sm font-semibold">練習セット</label>
-          <span className="text-[11px] text-[#887b70]">全{allKanaCount}文字</span>
+          <span className="text-[11px] text-[#675c52]">全{allKanaCount}文字</span>
         </div>
-        <select id="kana-group" value={groupIndex} onChange={(event) => { setGroupIndex(Number(event.target.value)); setCompleted(new Set()); setShowWin(false) }} className="block w-full rounded-xl border border-[#e5d8c5] bg-[#fffaf0] px-3 py-2.5 text-sm font-semibold text-[#332d28] outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]">
+        <select id="kana-group" value={groupIndex} disabled={!ready} onChange={(event) => selectSet(script, groups[Number(event.target.value)].kana[0][0])} className="block min-h-11 w-full rounded-xl border border-[#8f8173] bg-[#fffaf0] px-3 py-2.5 text-sm font-semibold text-[#332d28] outline-none focus-visible:ring-2 focus-visible:ring-[#be3a2e]">
           {groups.map((group, index) => <option key={`${group.label}-${index}`} value={index}>{group.label}　{group.kana.map(([character]) => character).join(' ')}</option>)}
         </select>
-        <p className="mt-2 text-[11px] text-[#887b70]">基本・濁音・半濁音・小さい文字・まれな文字を収録</p>
+        <p className="mt-2 text-[11px] text-[#675c52]">基本・濁音・半濁音・小さい文字・まれな文字を収録</p>
       </section>
-      <section className="mt-5 rounded-[25px] border border-[#e8dac5] bg-[#fffaf0] p-3 shadow-[0_12px_35px_rgba(98,70,41,0.08)] sm:p-4"><div className="flex items-center justify-between px-1 pb-3"><div><p className="text-sm font-bold">100マス練習</p><p className="text-xs text-[#887b70]">{practiceSet.length}文字を均等に、ランダムな順番で。</p></div><div className="flex gap-1"><button onClick={() => setIsMuted((value) => !value)} className="grid size-9 place-items-center rounded-full text-[#9c8d80] hover:bg-[#f5eadb]" aria-label="音声を切り替え">{isMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}</button><button onClick={reset} className="grid size-9 place-items-center rounded-full text-[#9c8d80] hover:bg-[#f5eadb]" aria-label="すべてリセット"><RotateCcw className="size-4" /></button></div></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5">{sequence.map((kanaIndex, index) => <WritingCell key={`${script}-${index}`} kana={practiceSet[kanaIndex]} done={completed.has(index)} onDone={() => { markComplete(index); if (!isMuted) speak(practiceSet[kanaIndex][0]) }} onClear={() => setCompleted((current) => { const next = new Set(current); next.delete(index); return next })} />)}</div></section>
-      <section className="mt-5 flex items-center gap-3 rounded-2xl border border-[#e8dac5] bg-[#efe4d2]/70 p-4"><div className="grid size-10 shrink-0 place-items-center rounded-full bg-[#f9ecd8] text-[#be3a2e]"><Sparkles className="size-5" /></div><div><p className="text-sm font-semibold">小さな一歩も、すごい。</p><p className="mt-0.5 text-xs text-[#887b70]">1マスできるたび、森が少しずつ育つよ。</p></div></section>
-      <div className="mt-5 flex items-center justify-center gap-2 text-[10px] tracking-[0.1em] text-[#ad9d8b]"><span className="size-1 rounded-full bg-[#d8c6ae]" /> 学習を続けるための広告 <button className="underline underline-offset-2">表示について</button></div>
+      <section className="mt-5 rounded-[25px] border border-[#e8dac5] bg-[#fffaf0] p-3 shadow-[0_12px_35px_rgba(98,70,41,0.08)] sm:p-4"><div className="flex items-center justify-between px-1 pb-3"><div><p className="text-sm font-bold">100マス練習</p><p className="text-xs text-[#675c52]">{practiceSet.length}文字を均等に、ランダムな順番で。</p></div><div className="flex gap-1"><button disabled={!ready} aria-pressed={!isMuted} onClick={() => preferencesStore.update((current) => ({ ...current, muted: !current.muted }))} className="grid size-11 place-items-center rounded-full text-[#675c52] hover:bg-[#f5eadb]" aria-label="音声">{isMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}</button><button onClick={reset} disabled={!ready} className="grid size-11 place-items-center rounded-full text-[#675c52] hover:bg-[#f5eadb]" aria-label="すべてリセット"><RotateCcw className="size-4" /></button></div></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-5">{sequence.map((kanaIndex, index) => <WritingCell key={`${setId}-${practiceRound}-${index}`} index={index} kana={practiceSet[kanaIndex]} progress={progress?.cells[index]} onStroke={addStroke} onDone={markComplete} onClear={clearCell} />)}</div></section>
+      <section className="mt-5 flex items-center gap-3 rounded-2xl border border-[#e8dac5] bg-[#efe4d2]/70 p-4"><div className="grid size-10 shrink-0 place-items-center rounded-full bg-[#f9ecd8] text-[#be3a2e]"><Sparkles className="size-5" /></div><div><p className="text-sm font-semibold">小さな一歩も、すごい。</p><p className="mt-0.5 text-xs text-[#675c52]">1マスできるたび、森が少しずつ育つよ。</p></div></section>
     </div>
-    {showWin && <div className="fixed inset-x-5 top-5 z-10 mx-auto flex max-w-[470px] items-center gap-3 rounded-2xl border border-[#e6c88f] bg-[#fff8e8] px-4 py-3 shadow-xl" role="status"><div className="grid size-9 place-items-center rounded-full bg-[#e7b33b] text-white"><Sparkles className="size-4" /></div><div><p className="text-sm font-bold">すばらしい！</p><p className="text-xs text-[#887b70]">1マスできたね。次もいこう。</p></div><button className="ml-auto text-[#ad9d8b]" onClick={() => setShowWin(false)} aria-label="閉じる"><X className="size-4" /></button></div>}
+    {showWin && <div className="fixed inset-x-5 top-5 z-10 mx-auto flex max-w-[470px] items-center gap-3 rounded-2xl border border-[#e6c88f] bg-[#fff8e8] px-4 py-3 shadow-xl" role="status"><div className="grid size-9 place-items-center rounded-full bg-[#e7b33b] text-[#332d28]"><Sparkles className="size-4" /></div><div><p className="text-sm font-bold">すばらしい！</p><p className="text-xs text-[#675c52]">1マスできたね。次もいこう。</p></div><button className="ml-auto grid size-11 shrink-0 place-items-center text-[#675c52]" onClick={() => setShowWin(false)} aria-label="閉じる"><X className="size-4" /></button></div>}
   </main>
 }
