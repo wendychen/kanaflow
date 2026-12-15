@@ -1,3 +1,4 @@
+// Word data adapted from JMdict © EDRDG, under CC BY-SA 4.0: https://www.edrdg.org/edrdg/licence.html
 import { buildDecks, textWord, type VocabularyWord } from './word'
 
 const words: VocabularyWord[] = [

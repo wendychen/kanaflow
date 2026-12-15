@@ -73,6 +73,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <main id="main" tabIndex={-1} className="app-main">
         {children}
+        {/* JMdict's license asks for a credit on screens that show its words. Practice shows none. */}
+        {pathname !== '/' && (
+          <footer className="flex flex-wrap items-center gap-x-2 px-4 text-xs text-muted lg:px-8">
+            <span>Word data: JMdict © EDRDG, CC BY-SA 4.0.</span>
+            <Link href="/credits" className="inline-flex min-h-11 min-w-11 items-center font-semibold text-brand underline underline-offset-4">
+              Credits
+            </Link>
+          </footer>
+        )}
         {saveFailed && (
           <p role="alert" className="mx-4 mb-4 rounded-xl border border-brand bg-[#fff4ef] p-3 text-sm text-brand-dark">
             This browser can’t save your progress. It will be lost when you close the page.
