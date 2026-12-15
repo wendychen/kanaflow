@@ -168,6 +168,18 @@
 }
 
 @layer components {
+  /*
+   * Sized from the screen height, so a 4:5 photo and its answer field fit without scrolling.
+   * The rem offsets are the space used by everything on the page except the photo.
+   */
+  .word-card-width {
+    width: min(100%, 22rem, max(15rem, (100svh - 31rem) * 0.8));
+
+    @media (width >= 40rem) {
+      width: min(100%, 22rem, max(15rem, (100svh - 28.5rem) * 0.8));
+    }
+  }
+
   /* Column counts must match the grid classes in app/page.tsx. */
   .writing-grid {
     container-type: inline-size;
