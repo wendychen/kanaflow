@@ -1,5 +1,7 @@
-/** Side length of the writing canvas's coordinate space. */
+/** Side length of the writing pad's coordinate space. */
 export const INK_SIZE = 160
+export const INK_COLOR = '#be3a2e'
+export const INK_WIDTH = 4
 
 export type Point = { x: number; y: number }
 
@@ -8,7 +10,7 @@ export function encodeStroke(points: Point[]) {
   return points.map(({ x, y }) => x.toString(36).padStart(2, '0') + y.toString(36).padStart(2, '0')).join('')
 }
 
-export function decodeStroke(stroke: string) {
+function decodeStroke(stroke: string) {
   const points: Point[] = []
   for (let offset = 0; offset + 4 <= stroke.length; offset += 4) {
     points.push({ x: parseInt(stroke.slice(offset, offset + 2), 36), y: parseInt(stroke.slice(offset + 2, offset + 4), 36) })
@@ -16,20 +18,13 @@ export function decodeStroke(stroke: string) {
   return points
 }
 
-export function paintStroke(context: CanvasRenderingContext2D, points: Point[]) {
-  const [first, ...rest] = points
-  if (!first) return
-  context.strokeStyle = context.fillStyle = '#be3a2e'
-  context.lineWidth = 4
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-  context.beginPath()
-  if (rest.length === 0) {
-    context.arc(first.x, first.y, context.lineWidth / 2, 0, Math.PI * 2)
-    context.fill()
-    return
-  }
-  context.moveTo(first.x, first.y)
-  rest.forEach(({ x, y }) => context.lineTo(x, y))
-  context.stroke()
+/** Saved ink is one SVG path per pad, so resting pads need no canvas bitmap. */
+export function inkToPath(strokes: string[]) {
+  return strokes.map((stroke) => {
+    const [first, ...rest] = decodeStroke(stroke)
+    if (!first) return ''
+    // A zero-length segment with round caps draws the dot for a tap.
+    const segments = rest.length ? rest.map(({ x, y }) => `L${x} ${y}`).join('') : 'h0'
+    return `M${first.x} ${first.y}${segments}`
+  }).join('')
 }

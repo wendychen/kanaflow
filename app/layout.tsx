@@ -1,18 +1,20 @@
 import { Analytics } from '@vercel/analytics/next'
-import { Noto_Sans_JP, Noto_Serif_JP } from 'next/font/google'
+import localFont from 'next/font/local'
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
-const notoSansJP = Noto_Sans_JP({
-  subsets: ['latin'],
-  weight: '400',
-  variable: '--font-noto-sans-jp',
-})
-
-const notoSerifJP = Noto_Serif_JP({
-  subsets: ['latin'],
-  weight: '400',
-  variable: '--font-noto-serif-jp',
+// Kana and serif headings only (49 KB). Rebuild with scripts/subset-fonts.py.
+const kanaMincho = localFont({
+  src: [
+    { path: './fonts/kana-mincho-400.woff2', weight: '400' },
+    { path: './fonts/kana-mincho-600.woff2', weight: '600' },
+  ],
+  variable: '--font-kana-mincho',
+  display: 'swap',
+  // Preloading would compete with render-blocking CSS on slow connections.
+  preload: false,
+  adjustFontFallback: false,
+  fallback: ['Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'Noto Serif JP', 'serif'],
 })
 
 export const metadata: Metadata = {
@@ -52,7 +54,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ja">
-      <body className={`${notoSansJP.variable} ${notoSerifJP.variable} antialiased`}>
+      <body className={`${kanaMincho.variable} antialiased`}>
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
