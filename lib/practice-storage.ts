@@ -255,6 +255,14 @@ export function addRecord(record: Omit<WordsRecord, 'id' | 'at'> | Omit<WritingR
   return saved
 }
 
+export const tokyoViewStore = createStore('tokyo', (value) => {
+  const { tour, stop } = asObject(value)
+  return {
+    tour: tour === 'living' ? 'living' as const : 'travel' as const,
+    stop: Number.isInteger(stop) ? Math.max(0, stop as number) : 0,
+  }
+})
+
 export const practiceDaysStore = createStore('days', asStrings)
 
 // Local calendar date, not UTC: a streak must roll over at the learner's midnight.

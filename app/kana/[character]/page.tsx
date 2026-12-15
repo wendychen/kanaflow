@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { allHiraganaCharacters, allKatakanaCharacters } from '../../kana-data'
 import { decksByScript, vocabularyByKana } from '../../vocabulary'
+import { jlptLevels } from '@/lib/jlpt-levels'
 import WordPractice from './word-practice'
 
 type KanaWordPageProps = {
@@ -39,5 +40,5 @@ export default async function KanaWordPage({ params }: KanaWordPageProps) {
   if (!isHiragana && !allKatakanaCharacters.has(character)) notFound()
   const script = isHiragana ? 'hiragana' : 'katakana'
 
-  return <WordPractice character={character} words={vocabularyByKana[character] ?? []} availableKana={Object.keys(decksByScript[script])} />
+  return <WordPractice character={character} words={(vocabularyByKana[character] ?? []).map((word) => ({ ...word, level: jlptLevels.get(word.kana) }))} availableKana={Object.keys(decksByScript[script])} />
 }

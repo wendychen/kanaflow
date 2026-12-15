@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
   title: 'Credits',
-  description: 'The dictionary, photos and font used by ことばの森.',
+  description: 'The dictionary, word lists, map, photos and font used by ことばの森.',
 }
 
 // The JMdict release the word lists were last checked against with scripts/check-jmdict.py.
@@ -21,9 +21,28 @@ const SOURCES = [
     ],
   },
   {
+    title: 'JLPT levels',
+    text: 'Levels are unofficial estimates adapted from yomitan-jlpt-vocab by stephenmk (CC BY-SA 4.0), which is based on JLPT Resources by Jonathan Waller (CC BY). The adapted level list is shared under CC BY-SA 4.0.',
+    links: [{ label: 'yomitan-jlpt-vocab', href: 'https://github.com/stephenmk/yomitan-jlpt-vocab' }, CC_BY_SA],
+  },
+  {
+    title: 'Map',
+    text: 'The Tokyo map is served by OpenFreeMap, uses the OpenMapTiles schema and shows data © OpenStreetMap contributors. Stop locations also come from OpenStreetMap.',
+    links: [
+      { label: 'OpenFreeMap', href: 'https://openfreemap.org/' },
+      { label: 'OpenMapTiles', href: 'https://openmaptiles.org/' },
+      { label: 'OpenStreetMap copyright', href: 'https://www.openstreetmap.org/copyright' },
+    ],
+  },
+  {
     title: 'Photos',
     text: 'Photos added from open libraries are CC0 or public domain. Each photographer is listed in the photo credits file.',
     links: [{ label: 'Photo credits', href: '/words/CREDITS.md' }],
+  },
+  {
+    title: 'Tokyo photos',
+    text: 'Photos of the guide’s stops come from Wikimedia Commons under CC0, CC BY or CC BY-SA. They were resized, and thumbnails cropped. Each adapted file keeps its original license.',
+    links: [{ label: 'Tokyo photo credits', href: '/tokyo/CREDITS.md' }],
   },
   {
     title: 'Font',

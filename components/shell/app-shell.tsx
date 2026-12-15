@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect } from 'react'
-import { BookOpen, ChartNoAxesColumn, Flame, LayoutGrid, PencilLine } from 'lucide-react'
+import { BookOpen, ChartNoAxesColumn, Flame, LayoutGrid, MapPinned, PencilLine } from 'lucide-react'
 import { migratePractice } from '@/lib/migrate-practice'
 import { countStreak, practiceDaysStore, useSaveFailed, useStored } from '@/lib/practice-storage'
 
@@ -11,6 +11,7 @@ const DESTINATIONS = [
   { href: '/', label: 'Practice', shortLabel: 'Practice', icon: PencilLine },
   { href: '/gojuon', label: 'Kana chart', shortLabel: 'Chart', icon: LayoutGrid },
   { href: '/words', label: 'Words', shortLabel: 'Words', icon: BookOpen },
+  { href: '/tokyo', label: 'Tokyo guide', shortLabel: 'Tokyo', icon: MapPinned },
   { href: '/progress', label: 'Progress', shortLabel: 'Progress', icon: ChartNoAxesColumn },
 ]
 
